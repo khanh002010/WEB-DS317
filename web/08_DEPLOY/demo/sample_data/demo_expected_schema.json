@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "description": "Expected output schema for batch prediction CSV",
+  "columns": {
+    "row_id": {"type": "string", "required": true},
+    "text_hash": {"type": "string", "required": true, "note": "SHA-256 of text. Never store raw text."},
+    "predicted_label": {"type": "integer", "values": [0, 1, 2, null], "required": true},
+    "predicted_label_name": {"type": "string", "values": ["Human_Authentic", "Human_Fake", "AI_Generated", null], "required": true},
+    "p_authentic": {"type": "float", "range": [0.0, 1.0], "required": true},
+    "p_fake": {"type": "float", "range": [0.0, 1.0], "required": true},
+    "p_ai": {"type": "float", "range": [0.0, 1.0], "required": true},
+    "confidence": {"type": "float", "range": [0.0, 1.0], "note": "max(p_authentic, p_fake, p_ai)", "required": true},
+    "risk_score": {"type": "float", "range": [0.0, 1.0], "note": "Triage proxy, NOT calibrated fraud probability", "required": true},
+    "quality_status": {"type": "string", "values": ["PASS", "WARN", "BLOCK"], "required": true},
+    "business_action": {"type": "string", "values": ["reject_input_and_log", "human_review", "fraud_review", "content_review", "allow_with_sampling"], "required": true},
+    "model_version": {"type": "string", "required": true},
+    "latency_ms": {"type": "float", "required": true}
+  },
+  "constraints": {
+    "probabilities_sum": "abs(p_authentic + p_fake + p_ai - 1.0) < 1e-4",
+    "block_has_null_label": "If quality_status == BLOCK, predicted_label must be null",
+    "forbidden_columns": ["raw_text", "text", "rating", "category", "label_name"]
+  }
+}

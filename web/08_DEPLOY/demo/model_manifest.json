@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "current_model": {
+    "model_id": "mock-deterministic-v1",
+    "model_name": "DEMO_MODE (Mock Deterministic)",
+    "model_family": "mock",
+    "version": "demo-v1",
+    "checkpoint_sha256": "DEMO_MODE_NO_CHECKPOINT",
+    "checkpoint_path": null,
+    "demo_mode": true,
+    "tokenizer": null,
+    "max_length": 512,
+    "num_labels": 3,
+    "label_map": {
+      "0": "Human_Authentic",
+      "1": "Human_Fake",
+      "2": "AI_Generated"
+    },
+    "offline_metrics": {
+      "macro_f1": null,
+      "accuracy": null,
+      "recall_human_fake": null,
+      "note": "DEMO_MODE — no official checkpoint loaded. Metrics will be populated when official model is locked."
+    },
+    "dataset_version": "DS317-3class-canonical",
+    "selection_split": "validation",
+    "selection_metric": "macro_f1",
+    "test_not_used_for_selection": true,
+    "verified": false,
+    "note": "DEMO MODE — NOT FOR EVALUATION. Replace checkpoint, tokenizer, and manifest when official model is finalized."
+  },
+  "history": []
+}
