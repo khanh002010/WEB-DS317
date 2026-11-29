@@ -6,51 +6,52 @@ NOT production-ready. NOT for evaluation. NOT full CoCoNUTS deployment.
 ## Chạy nhanh
 
 ```bash
-cd 08_DEPLOY/demo
+# Cài đặt thư viện
 pip install -r requirements.txt
+
+# Khởi chạy ứng dụng Streamlit
 streamlit run demo_app.py
 ```
 
-## Cấu trúc
+## Cấu trúc Repo
 
 ```text
-08_DEPLOY/demo/
-├─ demo_app.py              # Streamlit UI (Thành viên B)
-├─ demo_cli.py              # CLI — cùng backend với UI
-├─ predictor.py             # MockPredictor + HuggingFacePredictor
-├─ model_loader.py          # Load model theo manifest/config
-├─ preprocessing.py         # Text normalization, hash
-├─ quality_gate.py          # PASS / WARN / BLOCK validation
-├─ risk_policy.py           # Risk score + business action
-├─ audit_logger.py          # Append-only JSONL log (no raw text)
-├─ monitoring.py            # Monitoring metrics snapshot
-├─ config_demo.json         # Thresholds, settings
-├─ model_manifest.json      # Model/version/checkpoint metadata
-├─ requirements.txt
-├─ RISK_POLICY.md
-├─ MONITORING_PLAN.md
-├─ FAILURE_MODES.md
-├─ sample_data/
-│   ├─ demo_input_batch.csv
-│   ├─ demo_input_single.json
-│   └─ demo_expected_schema.json
-├─ tests/
-│   ├─ test_prediction_contract.py
-│   ├─ test_preprocessing_consistency.py
-│   ├─ test_quality_gate.py
-│   └─ test_prediction_determinism.py
-├─ outputs/                 # CLI output directory
-├─ logs/                    # Audit log (JSONL)
-└─ screenshots/
+.
+├── .streamlit/
+│   └── config.toml             # UI/UX theme & visual tokens
+├── sample_data/
+│   ├── demo_input_batch.csv    # Dữ liệu batch mẫu
+│   ├── demo_input_single.json   # Dữ liệu đơn mẫu
+│   └── demo_expected_schema.json
+├── tests/
+│   ├── test_prediction_contract.py
+│   ├── test_preprocessing_consistency.py
+│   ├── test_quality_gate.py
+│   └── test_prediction_determinism.py
+├── demo_app.py                 # Streamlit UI chính (6 tab nghiệp vụ)
+├── demo_cli.py                 # CLI batch prediction (chung backend)
+├── predictor.py                # MockPredictor + HuggingFacePredictor
+├── model_loader.py             # Load model theo manifest/config
+├── preprocessing.py            # Text normalization, SHA-256 hash
+├── quality_gate.py             # PASS / WARN / BLOCK input validation
+├── risk_policy.py              # Risk score & business action logic
+├── audit_logger.py             # Append-only JSONL logger (no raw text)
+├── monitoring.py               # Monitoring metrics snapshot
+├── ui_components.py            # Hệ thống UI component tokens & cards
+├── config_demo.json            # Thresholds & runtime settings
+├── model_manifest.json         # Checkpoint metadata & offline metrics
+├── requirements.txt            # Python dependencies
+├── RISK_POLICY.md              # Ma trận phân loại rủi ro & hành động
+├── MONITORING_PLAN.md           # Kế hoạch giám sát hệ thống
+└── FAILURE_MODES.md            # Bảng phân tích chế độ lỗi & dự phòng
 ```
 
 ## CLI
 
 ```bash
-# Từ thư mục gốc dự án
-python 08_DEPLOY/demo/demo_cli.py \
-  --input 08_DEPLOY/demo/sample_data/demo_input_batch.csv \
-  --output 08_DEPLOY/demo/outputs/demo_batch_results.csv \
+python demo_cli.py \
+  --input sample_data/demo_input_batch.csv \
+  --output outputs/demo_batch_results.csv \
   --summary
 ```
 
@@ -59,7 +60,6 @@ CLI và UI dùng cùng backend — cùng input cho kết quả deterministic.
 ## Chạy Tests
 
 ```bash
-cd 08_DEPLOY/demo
 pytest tests/ -v
 ```
 

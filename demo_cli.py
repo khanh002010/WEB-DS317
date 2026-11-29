@@ -5,9 +5,9 @@ Uses the SAME backend modules as demo_app.py (Streamlit).
 Cùng input + cùng config → output deterministic.
 
 Usage:
-  python 08_DEPLOY/demo/demo_cli.py \\
-    --input 08_DEPLOY/demo/sample_data/demo_input_batch.csv \\
-    --output 08_DEPLOY/demo/outputs/demo_batch_results.csv
+  python demo_cli.py \\
+    --input sample_data/demo_input_batch.csv \\
+    --output outputs/demo_batch_results.csv
 """
 import sys
 import os

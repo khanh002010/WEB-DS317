@@ -5,8 +5,7 @@ Local Streamlit prototype for 3-class review classification.
 NOT production-ready. NOT for evaluation. DEMO_MODE uses mock predictor.
 
 Run:
-  cd 08_DEPLOY/demo
-  python -m streamlit run demo_app.py
+  streamlit run demo_app.py
 """
 import html
 import os
