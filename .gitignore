@@ -12,6 +12,7 @@ htmlcov/
 # Logs and runtime outputs
 logs/
 outputs/
+dist/
 *.log
 
 # Streamlit runtime / local data

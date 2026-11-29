@@ -1,7 +1,16 @@
 # Web Demo — 3-Class Review Classification (DS317)
 
+[![CI — Tests & CLI Smoke Check](https://github.com/khanh002010/WEB-DS317/actions/workflows/ci.yml/badge.svg)](https://github.com/khanh002010/WEB-DS317/actions/workflows/ci.yml)
+[![Deploy Live Web Demo (GitHub Pages)](https://github.com/khanh002010/WEB-DS317/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/khanh002010/WEB-DS317/actions/workflows/deploy-pages.yml)
+
 **Local Streamlit prototype for 3-class review classification.**  
 NOT production-ready. NOT for evaluation. NOT full CoCoNUTS deployment.
+
+## Xem trực tiếp trên trình duyệt (Không cần pull code)
+
+👉 **[Mở Live Demo (GitHub Pages)](https://khanh002010.github.io/WEB-DS317/)**
+
+> *Ghi chú kỹ thuật:* Phiên bản Live Demo chạy trực tiếp trong trình duyệt thông qua **stlite (WebAssembly / Pyodide)** và được build/deploy tự động qua GitHub Actions mỗi khi push lên `main` (lần đầu mở có thể mất vài giây để tải runtime Pyodide).
 
 ## Chạy nhanh
 
