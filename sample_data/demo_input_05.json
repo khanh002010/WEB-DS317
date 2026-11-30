@@ -1,0 +1,25 @@
+{
+  "description": "5 text-only samples derived from demo_sample_50.csv (no metadata/label features)",
+  "samples": [
+    {
+      "sample_id": "sample_00",
+      "text": "Seems to be high quality. I love the look. My husband likes it too. It is so small. I am considering getting another one. I have no idea what it is made of. I am not sure about the quality of this product. I would not recommend it to others. I will update if I find something to add to this review.I just bought this to use in a hamper."
+    },
+    {
+      "sample_id": "sample_01",
+      "text": "The sixth book of the Half-Blood princess will bewitch you with its story of the continuing battle between good and evil involving Sophia and her friends. The author continues to focus the story on the plot of the book with the romance supporting the plot. The love scenes are still sizzling while remaining well written and tastefully done. This story is fast paced and is more active than the last one, so be prepared to finish the story before you put it down. As a new front on the battle scene emerges, the plot grabs your attention and refuses to let you go. While the book has a couple of violent scenes, violent the author has achieved getting the violence across without being graphic or tasteless. I was very impressed with one really violent scene that had the potential to be nasty. The author kept the intensity of the scene without being excessively graphic. There were a couple of minor grammatical errors that get lost in the story. Overall this book is a fascinating addition to the Half-Blood Princess series."
+    },
+    {
+      "sample_id": "sample_04",
+      "text": "I bought a Dlink DCS-930L from Amazon. Link to my wireless router (also Dlink brand) is OK. But I never get it work when I am away home, neither my wife. In our house I can see the picture (video) in my laptop even it is in a slow mode, but not when I was away from home, never. Don't know why. The purpose to buy this is to moniter the home from my work, apprently it does not do its job. The camara showed in the web is alway \"offline\". I think I need to buy another better one to place this cheapy stuff."
+    },
+    {
+      "sample_id": "sample_08",
+      "text": "What a fantastic bag! So small yet holds so much. The leather is soft and has a nice grain to it. Wouldn't hesitate to purchase this item again!"
+    },
+    {
+      "sample_id": "sample_09",
+      "text": "Thanks for the rapid delivery! This was ordered with the United Nations Headquarters set for my grandson for Christmas, so I can't comment on the difficulty level yet, but he is 11 and this was what he wanted for Christmas."
+    }
+  ]
+}

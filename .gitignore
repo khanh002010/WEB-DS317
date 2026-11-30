@@ -22,7 +22,7 @@ dist/
 .DS_Store
 Thumbs.db
 
-# Workspace directories unrelated to Web Demo
+# Workspace directories & large weights unrelated to Web Demo repo
 web/
 check/
 data/
@@ -32,6 +32,10 @@ ng vs may/
 paper/
 review_reproduction/
 tmp/
+Hoàn chỉnh/
+TIEN_DO_B8.md
+*.pt
+*.safetensors
 *.docx
 *.ipynb
 .agents/

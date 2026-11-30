@@ -446,15 +446,17 @@ def action_variant(action: Optional[str]) -> str:
     return "info"
 
 
-def render_demo_banner(demo_mode: bool, verified: bool) -> None:
+def render_demo_banner(demo_mode: bool, verified: bool, fallback_reason: Optional[str] = None, model_label: Optional[str] = None) -> None:
     """Render concise top environment status banner."""
     if demo_mode:
         icon = svg_icon("alert", size=17, color="#B45309")
+        detail = html.escape(fallback_reason) if fallback_reason else (
+            "Using deterministic mock predictor. Outputs must not be cited in experimental reports."
+        )
         st.markdown(
             f'<div class="ds-demo-strip" role="status">'
             f'<div style="display:flex;align-items:center;gap:8px;">{icon}'
-            f'<span><strong>DEMO MODE — NOT FOR EVALUATION:</strong> Using deterministic mock predictor. '
-            f'Outputs must not be cited in experimental reports.</span></div>'
+            f'<span><strong>DEMO MODE — NOT FOR EVALUATION:</strong> {detail}</span></div>'
             f'{semantic_pill("Mock Predictor", "warn")}'
             f'</div>',
             unsafe_allow_html=True,
@@ -466,6 +468,17 @@ def render_demo_banner(demo_mode: bool, verified: bool) -> None:
             f'<div style="display:flex;align-items:center;gap:8px;">{icon}'
             f'<span><strong>UNVERIFIED CHECKPOINT:</strong> Model verification flag is false in manifest.</span></div>'
             f'{semantic_pill("Unverified", "warn")}'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        icon = svg_icon("check", size=17, color="#065F46")
+        lbl = html.escape(model_label or "Locked Checkpoint")
+        st.markdown(
+            f'<div class="ds-callout ds-callout-pass" role="status" style="justify-content:space-between;align-items:center;">'
+            f'<div style="display:flex;align-items:center;gap:8px;">{icon}'
+            f'<span><strong>OFFICIAL CHECKPOINT VERIFIED:</strong> {lbl} — SHA-256 verified, text-only input policy enforced.</span></div>'
+            f'{semantic_pill("Verified Artifact", "pass")}'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -486,7 +499,7 @@ def render_page_header(kicker: str, title: str, description: str, right_badge_ht
     )
 
 
-def render_kpi_row(cards: list[dict]) -> None:
+def render_kpi_row(cards: list[dict], columns: Optional[int] = None) -> None:
     """Render responsive row of KPI cards. Each item: {label, value, sub?, tone?}."""
     blocks = []
     for c in cards:
@@ -504,7 +517,8 @@ def render_kpi_row(cards: list[dict]) -> None:
             f'{sub_html}'
             f'</div>'
         )
-    st.markdown(f'<div class="ds-kpi-grid">{"".join(blocks)}</div>', unsafe_allow_html=True)
+    grid_style = f' style="grid-template-columns:repeat({int(columns)}, minmax(0, 1fr));"' if columns else ""
+    st.markdown(f'<div class="ds-kpi-grid"{grid_style}>{"".join(blocks)}</div>', unsafe_allow_html=True)
 
 
 def render_spec_card(title: str, rows: list[tuple[str, str]], icon: str = "layers") -> None:

@@ -1,0 +1,12 @@
+{
+  "url": "http://127.0.0.1:8506",
+  "page_errors": [],
+  "screenshots": [
+    "demo_01_overview.png",
+    "demo_02_single_prediction.png",
+    "demo_03_batch_results.png",
+    "demo_04_explainability.png",
+    "demo_05_quality_gate.png",
+    "demo_06_monitoring.png"
+  ]
+}

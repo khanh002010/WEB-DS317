@@ -1,12 +1,14 @@
 """
 audit_logger.py
 Append-only JSONL audit log. Never stores raw review text.
-Each entry stores text_hash and row_id only.
+Each entry stores SHA-256 input_hash/text_hash and metadata only.
+Schema aligned with TIEN_DO_B8.md Section 2:
+  request_id, timestamp, input_hash, quality_status, model_version,
+  predicted_label, probabilities, risk_score, business_action, latency_ms, error_code
 """
 import json
 import os
 import uuid
-import time
 from datetime import datetime, timezone
 
 
@@ -25,16 +27,24 @@ def build_log_entry(
     error_code: str = None,
     row_id: str = None,
     session_id: str = None,
+    text_length: int = None,
 ) -> dict:
     """
-    Build audit log entry. Does NOT include raw review text.
+    Build sanitized audit log entry. NEVER includes raw review text.
     """
+    resolved_hash = text_hash or prediction.get("input_text_hash") or prediction.get("text_hash") or ""
+    if error_code is None and quality_status == "BLOCK":
+        reasons = prediction.get("quality_reasons") or []
+        error_code = reasons[0] if reasons else "quality_gate_block"
+
     return {
-        "request_id": str(uuid.uuid4()),
+        "request_id": prediction.get("request_id") or str(uuid.uuid4()),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "row_id": row_id,
         "session_id": session_id,
-        "text_hash": text_hash,
+        "input_hash": resolved_hash,
+        "text_hash": resolved_hash,
+        "text_length": int(text_length) if text_length is not None else prediction.get("text_length"),
         "quality_status": quality_status,
         "model_name": prediction.get("model_name", "unknown"),
         "model_version": prediction.get("model_version", "unknown"),
@@ -71,9 +81,18 @@ def log_prediction(
     row_id: str = None,
     session_id: str = None,
     log_path: str = None,
+    text_length: int = None,
 ):
     """Build and append a prediction audit log entry."""
-    entry = build_log_entry(text_hash, quality_status, prediction, error_code, row_id, session_id)
+    entry = build_log_entry(
+        text_hash=text_hash,
+        quality_status=quality_status,
+        prediction=prediction,
+        error_code=error_code,
+        row_id=row_id,
+        session_id=session_id,
+        text_length=text_length,
+    )
     append_log(entry, log_path)
     return entry
 

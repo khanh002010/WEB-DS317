@@ -1,15 +1,35 @@
 {
   "schema_version": 1,
   "current_model": {
-    "model_id": "mock-deterministic-v1",
-    "model_name": "DEMO_MODE (Mock Deterministic)",
-    "model_family": "mock",
-    "version": "demo-v1",
-    "checkpoint_sha256": "DEMO_MODE_NO_CHECKPOINT",
-    "checkpoint_path": null,
-    "demo_mode": true,
-    "tokenizer": null,
-    "max_length": 512,
+    "model_id": "tv2-cocodet-csm-raw",
+    "model_name": "DeBERTa-v3-base + CoCoDet/CSM-Loss",
+    "method_id": "coconuts_cocodet_csm_main_loss",
+    "model_family": "microsoft/deberta-v3-base",
+    "architecture": "CoCoDetMainCSM",
+    "version": "tv2-csm-raw-v1",
+    "checkpoint_sha256": "6d0e978f425cf11b00725f213c8fc8ef2583a530c3dfc7bf4064c75cc8949354",
+    "checkpoint_path": "Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/checkpoint/best_model.pt",
+    "checkpoint_search_paths": [
+      "Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/checkpoint/best_model.pt",
+      "../../../Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/checkpoint/best_model.pt",
+      "check/coconuts/checkpoint/best_model.pt",
+      "../../../check/coconuts/checkpoint/best_model.pt"
+    ],
+    "tokenizer": "Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/tokenizer",
+    "tokenizer_search_paths": [
+      "Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/tokenizer",
+      "../../../Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/tokenizer",
+      "check/coconuts/tokenizer",
+      "../../../check/coconuts/tokenizer"
+    ],
+    "method_config_search_paths": [
+      "Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/method_config.json",
+      "../../../Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/method_config.json",
+      "check/coconuts/method_config.json",
+      "../../../check/coconuts/method_config.json"
+    ],
+    "demo_mode": false,
+    "max_length": 1024,
     "num_labels": 3,
     "label_map": {
       "0": "Human_Authentic",
@@ -17,17 +37,39 @@
       "2": "AI_Generated"
     },
     "offline_metrics": {
-      "macro_f1": null,
-      "accuracy": null,
-      "recall_human_fake": null,
-      "note": "DEMO_MODE — no official checkpoint loaded. Metrics will be populated when official model is locked."
+      "validation_macro_f1": 0.7943975006236661,
+      "validation_accuracy": 0.7972432192085371,
+      "macro_f1": 0.7913366803295333,
+      "accuracy": 0.7939542120471216,
+      "weighted_f1": 0.7912973589245964,
+      "mcc": 0.6913917278558743,
+      "recall_human_fake": 0.6746666666666666,
+      "precision_human_fake": 0.7228571428571429,
+      "stability_5_seeds_macro_f1_mean": 0.7971853764997344,
+      "stability_5_seeds_macro_f1_std": 0.019622159069838635,
+      "latency_p50_ms": 131.95,
+      "latency_p95_ms": 386.06,
+      "latency_source": "Measured on local CPU (torch 2.11.0+cpu) over 50 rows (demo_sample_50.csv)",
+      "metrics_source": "Hoàn chỉnh/05_Model/TV2_CoCoDet_CSM_RAW/{validation_metrics.json, test_metrics.json} & result_manifest.json",
+      "note": "Test metrics evaluated once on locked checkpoint (seed=2026). 5-seed stability (2026-2030) reported separately."
     },
-    "dataset_version": "DS317-3class-canonical",
+    "dataset_version": "SPLIT_CHUAN (P_RAW / text-only)",
+    "dataset_md5": {
+      "train_3class.csv": "e02f4bf2e53ff90aad8ab89e2743c4f4",
+      "val_3class.csv": "673040d8192b23a22a47f868cd2cdb39",
+      "test_3class.csv": "884cffa5f06cce8821fbca7c80af29d0"
+    },
     "selection_split": "validation",
     "selection_metric": "macro_f1",
     "test_not_used_for_selection": true,
-    "verified": false,
-    "note": "DEMO MODE — NOT FOR EVALUATION. Replace checkpoint, tokenizer, and manifest when official model is finalized."
+    "verified": true,
+    "limitations": "Not full CoCoNUTS (auxiliary losses L_con, L_sty, L_mode omitted; dataset lacks style/content labels). Backbone is DeBERTa-v3-base (deviation from paper ModernBERT). Risk score is triage proxy, not calibrated probability."
   },
-  "history": []
+  "history": [
+    {
+      "version": "demo-v1",
+      "model_name": "DEMO_MODE (Mock Deterministic)",
+      "note": "Initial prototype prior to TV2 checkpoint integration."
+    }
+  ]
 }

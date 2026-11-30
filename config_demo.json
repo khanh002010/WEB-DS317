@@ -1,9 +1,11 @@
 {
-  "demo_mode": true,
-  "model_id": "mock-deterministic-v1",
-  "model_name": "DEMO_MODE (Mock Deterministic)",
-  "max_length": 512,
-  "batch_size": 32,
+  "demo_mode": false,
+  "allow_mock_fallback_when_checkpoint_missing": true,
+  "model_id": "tv2-cocodet-csm-raw",
+  "model_name": "DeBERTa-v3-base + CoCoDet/CSM-Loss",
+  "max_length": 1024,
+  "max_token_length": 1024,
+  "batch_size": 4,
   "label_map": {
     "0": "Human_Authentic",
     "1": "Human_Fake",
@@ -16,7 +18,8 @@
     "risk_score_block": 0.90,
     "max_text_length": 4000,
     "min_text_length": 10,
-    "max_duplicate_rate": 0.30
+    "max_duplicate_rate": 0.30,
+    "source": "config_demo.json (illustrative coursework threshold; not selected on test set; risk_score not calibrated)"
   },
   "audit_log": {
     "file": "logs/audit_log.jsonl",
@@ -25,7 +28,18 @@
   "monitoring": {
     "warn_missing_rate": 0.05,
     "warn_human_review_rate": 0.30,
-    "warn_confidence_mean_low": 0.55
+    "warn_confidence_mean_low": 0.55,
+    "warn_psi_moderate": 0.10,
+    "warn_psi_retrain": 0.25
   },
-  "note": "Thresholds should be updated from validation metrics when official model is locked. Do NOT use test set to select thresholds."
+  "psi_baseline": {
+    "source": "SPLIT_CHUAN/train_3class.csv (train-only char-length deciles, n=20990)",
+    "n_train": 20990,
+    "mean_char_len": 343.44,
+    "edges": [-1e18, 101.0, 123.0, 149.0, 183.0, 220.0, 267.0, 334.0, 452.0, 721.0, 1e18],
+    "proportions": [0.099238, 0.096665, 0.101191, 0.102001, 0.100476, 0.100095, 0.099524, 0.100715, 0.099905, 0.100191],
+    "epsilon": 1e-6,
+    "min_batch_size": 10
+  },
+  "note": "Thresholds are illustrative coursework triage rules (not selected from test set). Slider in UI explores trade-offs only without altering config_demo.json."
 }

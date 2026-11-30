@@ -1,13 +1,14 @@
 """
 demo_app.py
 Streamlit web demo — 3-class review classification.
-Local Streamlit prototype for 3-class review classification.
-NOT production-ready. NOT for evaluation. DEMO_MODE uses mock predictor.
+Calls backend contracts exclusively (predictor.run_single, predictor.run_batch_with_summary,
+explainability.explain_prediction, quality_gate, risk_policy, monitoring, model_loader).
 
 Run:
   streamlit run demo_app.py
 """
 import html
+import json
 import os
 import sys
 import uuid
@@ -17,12 +18,13 @@ import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from audit_logger import log_prediction, read_recent_logs
+from audit_logger import read_recent_logs
+from explainability import explain_prediction
 from model_loader import get_model_manifest, load_predictor
 from monitoring import get_monitoring_snapshot
-from preprocessing import extract_text_column, hash_text
-from quality_gate import check_batch, check_dataframe_schema, check_single, summarize_batch_quality
-from risk_policy import load_thresholds, should_human_review
+from quality_gate import check_dataframe_schema, check_single
+from risk_policy import assign_business_action, load_thresholds, should_human_review
+from predictor import OUTPUT_SCHEMA_COLUMNS, run_batch_with_summary, run_single
 from ui_components import (
     action_variant,
     inject_design_system_css,
@@ -50,28 +52,30 @@ inject_design_system_css()
 
 DEMO_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(DEMO_DIR, "logs", "audit_log.jsonl")
-SAMPLE_BATCH_PATH = os.path.join(DEMO_DIR, "sample_data", "demo_input_batch.csv")
+SAMPLE_BATCH_10_PATH = os.path.join(DEMO_DIR, "sample_data", "demo_input_batch.csv")
+SAMPLE_BATCH_50_PATH = os.path.join(DEMO_DIR, "sample_data", "demo_sample_50.csv")
+SAMPLE_05_JSON_PATH = os.path.join(DEMO_DIR, "sample_data", "demo_input_05.json")
 
-OUTPUT_SCHEMA_COLUMNS = [
-    "row_id", "text_hash", "predicted_label", "predicted_label_name",
-    "p_authentic", "p_fake", "p_ai", "confidence", "risk_score",
-    "quality_status", "business_action", "model_version", "latency_ms",
-]
 
-SAMPLE_SINGLE_PRESETS = {
-    "Authentic Purchase Review": (
-        "This is a great product. I really love it and would highly recommend it to everyone."
-    ),
-    "Promotional / Suspicious": (
-        "I suspect this review is fake. The writing style seems unnatural and too promotional."
-    ),
-    "AI-Like Phrasing": (
-        "This seems like an AI-generated review. It lacks any personal experience or details."
-    ),
-    "Mixed Experience": (
-        "Decent product for the price point. Would have liked better instructions included though."
-    ),
-}
+def _load_single_presets() -> dict:
+    if os.path.exists(SAMPLE_05_JSON_PATH):
+        try:
+            with open(SAMPLE_05_JSON_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            samples = data.get("samples", [])
+            if samples:
+                return {f"TV2 Sample #{i + 1}": s["text"] for i, s in enumerate(samples[:4])}
+        except Exception:
+            pass
+    return {
+        "Authentic Purchase Review": "This is a great product. I really love it and would highly recommend it to everyone.",
+        "Promotional / Suspicious": "I suspect this review is fake. The writing style seems unnatural and too promotional.",
+        "AI-Like Phrasing": "This seems like an AI-generated review. It lacks any personal experience or details.",
+        "Mixed Experience": "Decent product for the price point. Would have liked better instructions included though.",
+    }
+
+
+SAMPLE_SINGLE_PRESETS = _load_single_presets()
 
 QUALITY_PRESETS = {
     "Valid Review": "Great product with solid build quality. Arrived on time and works cleanly.",
@@ -85,10 +89,10 @@ NAV_ITEMS = [
     "Overview",
     "Single Prediction",
     "Batch Prediction",
-    "Human Review Queue",
     "Explainability & Evidence",
     "Quality Gate",
     "Monitoring",
+    "Human Review Queue",
 ]
 
 # ─── Session Initialization ───────────────────────────────────────────────────
@@ -108,6 +112,8 @@ if "single_last_pred" not in st.session_state:
     st.session_state.single_last_pred = None
 if "evidence_text_draft" not in st.session_state:
     st.session_state.evidence_text_draft = ""
+if "evidence_last_payload" not in st.session_state:
+    st.session_state.evidence_last_payload = None
 if "quality_text_draft" not in st.session_state:
     st.session_state.quality_text_draft = ""
 
@@ -127,7 +133,6 @@ def _get_model_info() -> dict:
 
 
 def _enqueue_if_needed(pred: dict, text_hash: str, source: str) -> bool:
-    """Push flagged item to local Human Review Queue without duplicating exact same source."""
     if not should_human_review(pred):
         return False
     st.session_state.review_queue.append({
@@ -143,78 +148,8 @@ def _enqueue_if_needed(pred: dict, text_hash: str, source: str) -> bool:
     return True
 
 
-def _run_batch_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, dict, list]:
-    """Run shared quality gate + predictor + audit log pipeline on a validated DataFrame."""
-    texts = extract_text_column(df)
-    quality_results = check_batch(texts)
-    q_summary = summarize_batch_quality(quality_results)
-
-    predictor = get_predictor()
-    cur_model = _get_model_info()
-    model_name = cur_model.get("model_name", "unknown")
-    model_version = cur_model.get("version", "unknown")
-    ckpt_sha = cur_model.get("checkpoint_sha256", "")
-
-    output_rows = []
-    batch_log = []
-
-    for i, (text, qr) in enumerate(zip(texts, quality_results)):
-        row_id = str(df["row_id"].iloc[i]) if "row_id" in df.columns else str(i)
-
-        if qr.status == "BLOCK":
-            pred = {
-                "predicted_label": None,
-                "predicted_label_name": None,
-                "p_authentic": None,
-                "p_fake": None,
-                "p_ai": None,
-                "confidence": None,
-                "risk_score": 1.0,
-                "business_action": "reject_input_and_log",
-                "model_name": model_name,
-                "model_version": model_version,
-                "checkpoint_sha256": ckpt_sha,
-                "latency_ms": 0.0,
-                "quality_status": "BLOCK",
-                "text_hash": qr.text_hash,
-            }
-        else:
-            pred = predictor.predict_one(text)
-            pred["quality_status"] = qr.status
-
-        entry = log_prediction(
-            text_hash=qr.text_hash or pred.get("text_hash", ""),
-            quality_status=qr.status,
-            prediction=pred,
-            row_id=row_id,
-            session_id=st.session_state.session_id,
-            log_path=LOG_PATH,
-        )
-        batch_log.append(entry)
-        _enqueue_if_needed(pred, qr.text_hash or "", f"batch_row_{row_id}")
-
-        output_rows.append({
-            "row_id": row_id,
-            "text_hash": qr.text_hash or pred.get("text_hash", ""),
-            "predicted_label": pred.get("predicted_label"),
-            "predicted_label_name": pred.get("predicted_label_name"),
-            "p_authentic": pred.get("p_authentic"),
-            "p_fake": pred.get("p_fake"),
-            "p_ai": pred.get("p_ai"),
-            "confidence": pred.get("confidence"),
-            "risk_score": pred.get("risk_score"),
-            "quality_status": qr.status,
-            "business_action": pred.get("business_action"),
-            "model_version": model_version,
-            "latency_ms": pred.get("latency_ms"),
-        })
-
-    out_df = pd.DataFrame(output_rows, columns=OUTPUT_SCHEMA_COLUMNS)
-    return out_df, q_summary, batch_log
-
-
 def render_prediction_card(pred: dict) -> None:
-    """Render structured prediction summary, KPI metrics, Altair bars, and technical details."""
+    """Render structured prediction verdict, KPI metrics, Altair bars, and JSON payload."""
     if pred is None:
         render_callout("No prediction available.", "warn")
         return
@@ -234,7 +169,6 @@ def render_prediction_card(pred: dict) -> None:
     q_var, q_icon = quality_variant(quality)
     act_var = action_variant(action)
 
-    # Top Verdict Banner
     st.markdown(
         f'<div class="ds-card" style="padding:16px 20px;">'
         f'<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">'
@@ -261,7 +195,7 @@ def render_prediction_card(pred: dict) -> None:
         {
             "label": "Risk Score (Triage Proxy)",
             "value": f"{risk:.3f}" if risk is not None else "N/A",
-            "sub": "Not a calibrated fraud prob",
+            "sub": "Not calibrated fraud prob",
             "tone": "warn" if (risk or 0) >= 0.60 else "pass",
         },
         {
@@ -273,7 +207,7 @@ def render_prediction_card(pred: dict) -> None:
         {
             "label": "Latency",
             "value": f"{latency:.2f} ms" if latency is not None else "N/A",
-            "sub": f"text_hash: {str(pred.get('text_hash', ''))[:10]}...",
+            "sub": f"hash: {str(pred.get('input_text_hash', ''))[:10]}...",
             "tone": "",
         },
     ])
@@ -291,6 +225,7 @@ def render_prediction_card(pred: dict) -> None:
                     ("1 — Human_Fake", f"{p_f:.4f}"),
                     ("2 — AI_Generated", f"{p_ai:.4f}"),
                     ("Probability Sum", f"{(p_a + p_f + p_ai):.4f}"),
+                    ("request_id", str(pred.get("request_id", "N/A"))[:14] + "..."),
                 ],
                 icon="activity",
             )
@@ -299,10 +234,13 @@ def render_prediction_card(pred: dict) -> None:
         st.json({k: v for k, v in pred.items() if k not in ("normalized_text",)})
 
 
-# ─── Sidebar ──────────────────────────────────────────────────────────────────
+# ─── Sidebar & Runtime Model Resolution ───────────────────────────────────────
+predictor = get_predictor()
+runtime_info = predictor.get_model_info()
 model_info = _get_model_info()
-demo_mode = model_info.get("demo_mode", True)
-verified = model_info.get("verified", False)
+runtime_demo_mode = bool(runtime_info.get("demo_mode", True))
+fallback_reason = runtime_info.get("fallback_reason")
+runtime_verified = bool(model_info.get("verified", False)) and not runtime_demo_mode
 pending_review_count = sum(1 for item in st.session_state.review_queue if not item.get("resolved"))
 
 with st.sidebar:
@@ -316,23 +254,24 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
-    if demo_mode:
-        st.markdown(semantic_pill("DEMO MODE — MOCK PREDICTOR", "warn", "alert"), unsafe_allow_html=True)
+    if runtime_demo_mode:
+        st.markdown(semantic_pill("DEMO MODE — MOCK FALLBACK", "warn", "alert"), unsafe_allow_html=True)
     else:
-        st.markdown(semantic_pill("OFFICIAL CHECKPOINT", "pass", "check"), unsafe_allow_html=True)
+        st.markdown(semantic_pill("OFFICIAL TV2 CHECKPOINT", "pass", "check"), unsafe_allow_html=True)
 
     st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
     page = st.radio("Workspace Views", NAV_ITEMS, label_visibility="collapsed")
 
     st.markdown("---")
-    ckpt_hash = str(model_info.get("checkpoint_sha256", "N/A"))
+    ckpt_hash = str(runtime_info.get("checkpoint_sha256", "N/A"))
     short_ckpt = f"{ckpt_hash[:12]}..." if len(ckpt_hash) > 16 else ckpt_hash
     render_spec_card(
-        "Active Adapter",
+        "Active Runtime Model",
         [
-            ("Model", str(model_info.get("model_name", "N/A"))),
-            ("Version", str(model_info.get("version", "N/A"))),
+            ("Model", str(runtime_info.get("model_name", "N/A"))),
+            ("Version", str(runtime_info.get("version", runtime_info.get("model_version", "N/A")))),
             ("SHA-256", short_ckpt),
+            ("Device", str(runtime_info.get("device", "wasm/cpu"))),
             ("Input Policy", "text-only"),
             ("Review Queue", f"{pending_review_count} pending"),
         ],
@@ -340,47 +279,64 @@ with st.sidebar:
     )
 
 # ─── Global Top Environment Banner ────────────────────────────────────────────
-render_demo_banner(demo_mode=demo_mode, verified=verified)
+render_demo_banner(
+    demo_mode=runtime_demo_mode,
+    verified=runtime_verified,
+    fallback_reason=fallback_reason,
+    model_label=f"{runtime_info.get('model_name')} ({runtime_info.get('model_version')})",
+)
 
 
 # ─── Page 1: Overview ─────────────────────────────────────────────────────────
 if page == "Overview":
-    badge = semantic_pill("DEMO_MODE" if demo_mode else "MODEL_ACTIVE", "warn" if demo_mode else "pass", "alert" if demo_mode else "check")
+    badge = semantic_pill(
+        "MOCK_FALLBACK" if runtime_demo_mode else "TV2_VERIFIED",
+        "warn" if runtime_demo_mode else "pass",
+        "alert" if runtime_demo_mode else "check",
+    )
     render_page_header(
-        "System Overview",
+        "System Overview — Step 8",
         "3-Class Review Classification Console",
-        "Model-agnostic Streamlit prototype enforcing strict text-only inputs, quality gating, and policy-driven triage.",
+        "Model-agnostic Streamlit prototype enforcing strict text-only input policy, pre-inference quality gating, and policy-driven triage.",
         right_badge_html=badge,
     )
 
     metrics = model_info.get("offline_metrics", {})
     macro_f1 = metrics.get("macro_f1")
+    val_macro_f1 = metrics.get("validation_macro_f1")
     recall_hf = metrics.get("recall_human_fake")
+    lat_p50 = metrics.get("latency_p50_ms")
     thresholds = load_thresholds()
 
     render_kpi_row([
         {
             "label": "Active Version",
-            "value": str(model_info.get("version", "N/A")),
-            "sub": str(model_info.get("model_family", "mock")),
+            "value": str(runtime_info.get("model_version", "N/A")),
+            "sub": str(model_info.get("model_family", "deberta-v3-base")),
             "tone": "info",
         },
         {
-            "label": "Offline Macro-F1",
-            "value": f"{macro_f1:.4f}" if macro_f1 is not None else "N/A (DEMO)",
-            "sub": "From verified artifact only",
+            "label": "Test Macro-F1 (Locked)",
+            "value": f"{macro_f1:.4f}" if macro_f1 is not None else "N/A",
+            "sub": f"Val: {val_macro_f1:.4f} (validation_metrics.json)" if val_macro_f1 else "Source: test_metrics.json",
             "tone": "pass" if macro_f1 is not None else "warn",
         },
         {
-            "label": "Recall Human Fake",
-            "value": f"{recall_hf:.4f}" if recall_hf is not None else "N/A (DEMO)",
-            "sub": "Class 1 offline recall",
+            "label": "Recall Human_Fake",
+            "value": f"{recall_hf:.4f}" if recall_hf is not None else "N/A",
+            "sub": "Class 1 (result_manifest.json)",
             "tone": "pass" if recall_hf is not None else "warn",
+        },
+        {
+            "label": "CPU Latency p50",
+            "value": f"{lat_p50:.2f} ms" if lat_p50 is not None else "Pending run",
+            "sub": f"p95: {metrics.get('latency_p95_ms')} ms" if metrics.get("latency_p95_ms") else "Measured locally",
+            "tone": "info",
         },
         {
             "label": "Confidence Threshold",
             "value": f"{thresholds.get('confidence_low', 0.60):.2f}",
-            "sub": "Triggers human_review",
+            "sub": "Source: config_demo.json",
             "tone": "",
         },
     ])
@@ -392,34 +348,40 @@ if page == "Overview":
             f'<div class="ds-card-title">{svg_icon("layers", 16, "#1E40AF")}Target Taxonomy & Input Contract</div>'
             '<div style="display:flex;flex-direction:column;gap:10px;font-size:0.88rem;color:#334155;">'
             f'<div>{semantic_pill("0 — Human_Authentic", "pass", "check")} &nbsp;Genuine human review; routed to sampling unless low confidence.</div>'
-            f'<div>{semantic_pill("1 — Human_Fake", "block", "alert")} &nbsp;Deceptive or spam human review; escalated to fraud_review.</div>'
-            f'<div>{semantic_pill("2 — AI_Generated", "warn", "cpu")} &nbsp;Synthetic LLM review text; escalated to content_review.</div>'
+            f'<div>{semantic_pill("1 — Human_Fake", "block", "alert")} &nbsp;Deceptive human review; escalated to <code>fraud_review</code>.</div>'
+            f'<div>{semantic_pill("2 — AI_Generated", "warn", "cpu")} &nbsp;Synthetic LLM review text; escalated to <code>content_review</code>.</div>'
             '<hr style="border:none;border-top:1px solid #F1F5F9;margin:4px 0;">'
-            '<div><strong>Strict Input Contract:</strong> Accepts <code>text</code> only. '
+            '<div><strong>Strict Input Contract (P_RAW / text-only):</strong> Accepts <code>text</code> only. '
             'Columns <code>rating</code>, <code>category</code>, <code>label_name</code>, and <code>label</code> are excluded from inference.</div>'
             '</div></div>',
             unsafe_allow_html=True,
         )
 
     with col_right:
+        stab_mean = metrics.get("stability_5_seeds_macro_f1_mean")
+        stab_std = metrics.get("stability_5_seeds_macro_f1_std")
+        stab_str = f"{stab_mean:.4f} ± {stab_std:.4f}" if stab_mean is not None else "N/A"
         render_spec_card(
-            "Model & Dataset Manifest",
+            "Model, Stability & Source Artifacts",
             [
                 ("model_name", str(model_info.get("model_name", "N/A"))),
+                ("method_id", str(model_info.get("method_id", "N/A"))),
                 ("checkpoint_sha256", str(model_info.get("checkpoint_sha256", "N/A"))),
                 ("dataset_version", str(model_info.get("dataset_version", "N/A"))),
-                ("selection_split", str(model_info.get("selection_split", "validation"))),
-                ("selection_metric", str(model_info.get("selection_metric", "macro_f1"))),
-                ("test_not_used_for_selection", str(model_info.get("test_not_used_for_selection", True))),
-                ("verified", str(verified)),
+                ("selection_split / metric", f"{model_info.get('selection_split')} / {model_info.get('selection_metric')}"),
+                ("5-Seed Stability (2026-2030)", f"{stab_str} (stability_report.json)"),
+                ("threshold_source", str(thresholds.get("source", "config_demo.json"))),
+                ("verified (local TV2)", str(runtime_verified)),
             ],
             icon="shield",
         )
 
     render_callout(
-        "<strong>Scope & Limitations:</strong> Local Streamlit prototype for 3-class review classification. "
-        "Not production-ready; risk score is a triage proxy (not calibrated fraud probability); "
-        "not causal explainability; not full CoCoNUTS deployment; offline reference runs use a single seed (seed=2026).",
+        "<strong>Scope & Disclosed Limitations:</strong> Named strictly as <code>DeBERTa-v3-base + CoCoDet/CSM-Loss</code> "
+        "(NOT full CoCoNUTS because auxiliary losses <code>L_con, L_sty, L_mode</code> lack labels in this 3-class dataset). "
+        "Single locked checkpoint uses <code>seed=2026</code> (5-seed stability reported separately). "
+        "<code>risk_score</code> is a heuristic triage proxy (not calibrated fraud probability) and default threshold <code>0.60</code> "
+        "comes from <code>config_demo.json</code> (chưa định lượng SLA trên production; KHÔNG chọn từ tập Test).",
         variant="info",
     )
 
@@ -432,11 +394,11 @@ elif page == "Single Prediction":
     render_page_header(
         "Inference",
         "Single Review Prediction",
-        "Evaluate one review using only the text field. Quality gate runs before inference and logs text_hash only.",
+        "Evaluate one review using only the text field. Quality gate runs before inference and logs SHA-256 hash only.",
         right_badge_html=semantic_pill("Text-Only Input", "info", "shield"),
     )
 
-    st.markdown("**Quick Sample Presets** *(populate text area only — no metadata features)*")
+    st.markdown("**Quick Sample Presets (from TV2 `demo_input_05.json`)** *(text only — no metadata features)*")
     preset_cols = st.columns(len(SAMPLE_SINGLE_PRESETS))
     for idx, (label, sample_txt) in enumerate(SAMPLE_SINGLE_PRESETS.items()):
         if preset_cols[idx].button(label, key=f"single_preset_{idx}", width="stretch"):
@@ -461,40 +423,59 @@ elif page == "Single Prediction":
 
     if submitted:
         st.session_state.single_text_draft = text_input
-        if text_input is None or not text_input.strip():
-            render_callout("Input text cannot be empty. Enter at least 10 non-whitespace characters.", "danger")
+        with st.spinner("Running quality gate and model inference..."):
+            pred = run_single(
+                text_input or "",
+                predictor=predictor,
+                write_audit=True,
+                log_path=LOG_PATH,
+                session_id=st.session_state.session_id,
+            )
+            st.session_state.single_last_pred = pred
+            flagged = _enqueue_if_needed(pred, pred.get("input_text_hash", ""), "single")
+
+        if pred.get("quality_status") == "BLOCK":
+            render_callout(
+                f"<strong>Input BLOCKED by Quality Gate</strong> — No model inference executed. "
+                f"Reasons: <code>{html.escape(str(pred.get('quality_reasons', [])))}</code>",
+                "danger",
+            )
+        elif flagged:
+            render_callout(
+                "Item automatically routed to the <strong>Human Review Queue</strong> based on official risk policy.",
+                "warn",
+            )
         else:
-            with st.spinner("Running quality gate and model inference..."):
-                predictor = get_predictor()
-                pred = predictor.predict_one(text_input)
-                st.session_state.single_last_pred = pred
-
-                t_hash = pred.get("text_hash", hash_text(text_input))
-                log_prediction(
-                    text_hash=t_hash,
-                    quality_status=pred.get("quality_status", "UNKNOWN"),
-                    prediction=pred,
-                    session_id=st.session_state.session_id,
-                    log_path=LOG_PATH,
-                )
-                flagged = _enqueue_if_needed(pred, t_hash, "single")
-
-            if pred.get("quality_status") == "BLOCK":
-                render_callout(
-                    f"<strong>Input BLOCKED by Quality Gate</strong> — No model inference executed. "
-                    f"Reasons: <code>{html.escape(str(pred.get('quality_reasons', [])))}</code>",
-                    "danger",
-                )
-            elif flagged:
-                render_callout(
-                    "Item automatically routed to the <strong>Human Review Queue</strong> based on risk policy.",
-                    "warn",
-                )
-            else:
-                render_callout("Prediction completed cleanly and recorded to audit log (SHA-256 hash only).", "pass")
+            render_callout("Prediction completed cleanly and recorded to audit log (SHA-256 hash only).", "pass")
 
     if st.session_state.single_last_pred is not None:
-        render_prediction_card(st.session_state.single_last_pred)
+        pred = st.session_state.single_last_pred
+        render_prediction_card(pred)
+
+        if pred.get("quality_status") != "BLOCK" and pred.get("confidence") is not None:
+            official_thr = float(load_thresholds().get("confidence_low", 0.60))
+            st.markdown('<div class="ds-card-title" style="margin-top:8px;">What-If Confidence Threshold Slider (Trade-Off Demo Only)</div>', unsafe_allow_html=True)
+            what_if_thr = st.slider(
+                "Explore Confidence Threshold (does NOT alter official config_demo.json)",
+                min_value=0.40,
+                max_value=0.99,
+                value=official_thr,
+                step=0.05,
+                key="single_what_if_slider",
+            )
+            sim_action = assign_business_action(
+                pred["predicted_label"],
+                pred["confidence"],
+                pred["quality_status"],
+                pred["risk_score"],
+                thresholds={"confidence_low": what_if_thr},
+            )
+            render_callout(
+                f"Official threshold (<code>{official_thr:.2f}</code>) → action <code>{pred['business_action']}</code> | "
+                f"Slider what-if (<code>{what_if_thr:.2f}</code>) → simulated action <code>{sim_action}</code>. "
+                f"<em>Slider chỉ minh họa trade-off, không thay đổi ngưỡng chính thức.</em>",
+                "info",
+            )
 
 
 # ─── Page 3: Batch Prediction ─────────────────────────────────────────────────
@@ -506,12 +487,15 @@ elif page == "Batch Prediction":
         right_badge_html=semantic_pill("13-Column Contract", "info", "layers"),
     )
 
-    col_up, col_sample = st.columns([3, 1.3], gap="medium")
+    col_up, col_s10, col_s50 = st.columns([2.6, 1.2, 1.3], gap="small")
     with col_up:
         uploaded_file = st.file_uploader("Upload Input CSV (UTF-8, requires 'text' column)", type=["csv"])
-    with col_sample:
+    with col_s10:
         st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-        run_built_in_sample = st.button("Run Built-in Sample (10 rows)", type="secondary", width="stretch")
+        run_built_in_10 = st.button("Sample 10 Rows", type="secondary", width="stretch")
+    with col_s50:
+        st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        run_built_in_50 = st.button("TV2 Sample 50 Rows", type="primary", width="stretch")
 
     df = None
     if uploaded_file is not None:
@@ -519,11 +503,10 @@ elif page == "Batch Prediction":
             df = pd.read_csv(uploaded_file, encoding="utf-8")
         except Exception as exc:
             render_callout(f"Failed to read uploaded CSV: <code>{html.escape(str(exc))}</code>", "danger")
-    elif run_built_in_sample:
-        if os.path.exists(SAMPLE_BATCH_PATH):
-            df = pd.read_csv(SAMPLE_BATCH_PATH, encoding="utf-8")
-        else:
-            render_callout("Built-in sample CSV not found in sample_data/.", "danger")
+    elif run_built_in_10:
+        df = pd.read_csv(SAMPLE_BATCH_10_PATH, encoding="utf-8") if os.path.exists(SAMPLE_BATCH_10_PATH) else None
+    elif run_built_in_50:
+        df = pd.read_csv(SAMPLE_BATCH_50_PATH, encoding="utf-8") if os.path.exists(SAMPLE_BATCH_50_PATH) else None
 
     if df is not None:
         schema_check = check_dataframe_schema(df)
@@ -535,14 +518,24 @@ elif page == "Batch Prediction":
             )
         else:
             if schema_check["warnings"]:
-                for warn_msg in schema_check["warnings"]:
-                    render_callout(html.escape(warn_msg), "info")
+                render_callout(
+                    "Ignored forbidden metadata columns: <code>" + html.escape(", ".join(schema_check["warnings"])) + "</code>",
+                    "info",
+                )
 
-            with st.spinner(f"Validating and scoring {len(df)} rows..."):
-                out_df, q_summary, batch_log = _run_batch_dataframe(df)
+            with st.spinner(f"Validating and scoring {len(df)} rows through shared backend..."):
+                out_df, q_summary, batch_log, _ = run_batch_with_summary(
+                    df=df,
+                    predictor=predictor,
+                    write_audit=True,
+                    log_path=LOG_PATH,
+                    session_id=st.session_state.session_id,
+                )
                 st.session_state.batch_results = batch_log
                 st.session_state.batch_output_df = out_df
                 st.session_state.batch_quality_summary = q_summary
+                for _, row in out_df.iterrows():
+                    _enqueue_if_needed(row.to_dict(), str(row["text_hash"]), f"batch_row_{row['row_id']}")
 
     if st.session_state.batch_output_df is not None:
         out_df = st.session_state.batch_output_df
@@ -560,6 +553,38 @@ elif page == "Batch Prediction":
             {"label": "Human Review Rate", "value": f"{hr_count / len(valid):.1%}" if len(valid) else "0.0%", "sub": f"{hr_count}/{len(valid)} scored rows", "tone": "warn" if hr_count else "pass"},
         ])
 
+        render_callout(
+            "Online / uploaded batch has <strong>no ground-truth labels in inference</strong> → "
+            "<code>Macro-F1: pending_delayed_labels</code> (không hiển thị Macro-F1 giả).",
+            "info",
+        )
+
+        # Interactive Threshold Trade-Off Slider (TIEN_DO_B8.md requirement)
+        official_thr = float(load_thresholds().get("confidence_low", 0.60))
+        st.markdown('<div class="ds-card-title">Threshold Trade-Off Explorer (What-If Slider Only)</div>', unsafe_allow_html=True)
+        slider_col1, slider_col2 = st.columns([2, 3], gap="medium")
+        with slider_col1:
+            sim_thr = st.slider(
+                "Simulated confidence_low threshold",
+                min_value=0.40,
+                max_value=0.99,
+                value=official_thr,
+                step=0.05,
+                key="batch_what_if_slider",
+            )
+        with slider_col2:
+            if len(valid) > 0:
+                sim_hr_count = int((valid["confidence"] < sim_thr).sum())
+                sim_hr_rate = sim_hr_count / len(valid)
+                sim_auto_pass = int(((valid["confidence"] >= sim_thr) & (valid["predicted_label"] == 0)).sum())
+                render_callout(
+                    f"<strong>Official (<code>{official_thr:.2f}</code>):</strong> {hr_count}/{len(valid)} human_review ({hr_count/len(valid):.1%}) &nbsp;|&nbsp; "
+                    f"<strong>Slider (<code>{sim_thr:.2f}</code>):</strong> {sim_hr_count}/{len(valid)} human_review ({sim_hr_rate:.1%}), "
+                    f"<code>allow_with_sampling</code> = {sim_auto_pass}. "
+                    f"<em>(Không sửa threshold chính thức trong config_demo.json)</em>",
+                    "info",
+                )
+
         if len(valid) > 0:
             c1, c2 = st.columns(2, gap="medium")
             with c1:
@@ -573,7 +598,7 @@ elif page == "Batch Prediction":
                 q_dist.columns = ["Status", "Count"]
                 render_distribution_chart(q_dist, "Status", "Count")
 
-        st.markdown('<div class="ds-card-title">Batch Output Table (Exact Export Schema)</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ds-card-title">Batch Output Table (Exact 13-Column Contract)</div>', unsafe_allow_html=True)
         filter_opt = st.segmented_control(
             "Filter rows",
             ["All", "PASS", "WARN", "BLOCK", "Flagged Actions"],
@@ -586,23 +611,214 @@ elif page == "Batch Prediction":
         elif filter_opt == "Flagged Actions":
             view_df = out_df[out_df["business_action"].isin(["human_review", "fraud_review", "content_review", "reject_input_and_log"])]
 
-        st.dataframe(view_df, width="stretch", hide_index=True)
+        st.dataframe(view_df[OUTPUT_SCHEMA_COLUMNS], width="stretch", hide_index=True)
 
-        csv_bytes = out_df.to_csv(index=False, encoding="utf-8").encode("utf-8")
+        csv_bytes = out_df[OUTPUT_SCHEMA_COLUMNS].to_csv(index=False, encoding="utf-8").encode("utf-8")
         st.download_button(
-            "Download Results CSV",
+            "Download Results CSV (13 Columns)",
             data=csv_bytes,
-            file_name="batch_predictions.csv",
+            file_name="demo_batch_results.csv",
             mime="text/csv",
         )
 
 
-# ─── Page 4: Human Review Queue ───────────────────────────────────────────────
+# ─── Page 4: Explainability & Evidence ────────────────────────────────────────
+elif page == "Explainability & Evidence":
+    render_page_header(
+        "Signal Inspection",
+        "Explainability & Supporting Evidence",
+        "Powered by backend explainability.py — computes non-causal triage evidence (length, confidence margin, entropy, quality flags).",
+        right_badge_html=semantic_pill("Non-Causal Signals", "info", "info"),
+    )
+
+    render_callout(
+        "<strong>Evidence hỗ trợ, không phải causal explanation.</strong> Token-level highlighting (SHAP / Integrated Gradients) "
+        "is intentionally disabled until a verified attribution method is benchmarked.",
+        "warn",
+    )
+
+    default_ev_txt = (
+        st.session_state.evidence_text_draft
+        or st.session_state.single_text_draft
+        or next(iter(SAMPLE_SINGLE_PRESETS.values()))
+    )
+    text_input = st.text_area(
+        "Review Text for Signal Inspection",
+        value=default_ev_txt,
+        height=150,
+        placeholder="Enter review text to inspect confidence margin, length profile, and quality flags...",
+    )
+    if st.button("Inspect Signals", type="primary"):
+        st.session_state.evidence_text_draft = text_input
+        pred = run_single(text_input or "", predictor=predictor, write_audit=False)
+        evidence = explain_prediction(text_input or "", pred)
+        st.session_state.evidence_last_payload = (pred, evidence)
+
+    if st.session_state.evidence_last_payload is not None:
+        pred, evidence = st.session_state.evidence_last_payload
+        render_prediction_card(pred)
+
+        ts = evidence["text_stats"]
+        pe = evidence["probability_evidence"]
+        qe = evidence["quality_evidence"]
+        re_ev = evidence["risk_evidence"]
+
+        margin = pe.get("confidence_margin")
+        render_kpi_row([
+            {"label": "Character / Word Count", "value": f"{ts['char_count']} / {ts['word_count']}", "sub": ts["length_bucket"], "tone": "info"},
+            {"label": "Top-1 vs Top-2 Margin", "value": f"{margin:.4f}" if margin is not None else "N/A", "sub": f"Entropy: {pe.get('predictive_entropy')}", "tone": "warn" if pe.get("high_ambiguity") else "pass"},
+            {"label": "Quality Flags", "value": str(qe["flag_count"]), "sub": qe["quality_status"], "tone": "warn" if qe["flag_count"] else "pass"},
+            {"label": "Risk Triage Source", "value": str(pred.get("risk_score", "N/A")), "sub": "base + label/warn heuristic", "tone": ""},
+        ])
+
+        render_spec_card(
+            "Structured Evidence Breakdown (explainability.py)",
+            [
+                ("Confidence Margin", f"{pe.get('top_label')} vs {pe.get('second_label')}: {margin}" if margin is not None else "N/A (BLOCK)"),
+                ("Uppercase / Digit Ratio", f"{ts['uppercase_ratio']:.2%} / {ts['digit_ratio']:.2%}"),
+                ("Punctuation (! / ?)", f"{ts['exclamation_count']} / {ts['question_count']}"),
+                ("Risk Base Uncertainty (1-conf)", str(re_ev.get("base_uncertainty"))),
+                ("Risk Label / Warn Bonus", f"+{re_ev.get('label_bonus')} / +{re_ev.get('quality_warn_bonus')}"),
+                ("Causal Attribution Claim", f"False — {evidence.get('disclaimer')}"),
+            ],
+            icon="activity",
+        )
+        for note in evidence.get("summary_notes", []):
+            render_callout(html.escape(note), "info")
+
+
+# ─── Page 5: Quality Gate ─────────────────────────────────────────────────────
+elif page == "Quality Gate":
+    render_page_header(
+        "Pre-Inference Guardrails",
+        "Quality Gate Inspector",
+        "Test input sanitization rules interactively before model execution. Inputs marked BLOCK never reach the model.",
+        right_badge_html=semantic_pill("Pre-Inference Check", "pass", "shield"),
+    )
+
+    st.markdown("**Test Edge-Case Presets**")
+    q_cols = st.columns(len(QUALITY_PRESETS))
+    for idx, (lbl, txt) in enumerate(QUALITY_PRESETS.items()):
+        if q_cols[idx].button(lbl, key=f"q_preset_{idx}", width="stretch"):
+            st.session_state.quality_text_draft = txt
+
+    text_input = st.text_area(
+        "Test Text Input",
+        value=st.session_state.quality_text_draft or QUALITY_PRESETS["Valid Review"],
+        height=140,
+        placeholder="Enter any text (or load a preset above) to inspect PASS / WARN / BLOCK behavior...",
+    )
+
+    if st.button("Run Quality Check", type="primary"):
+        st.session_state.quality_text_draft = text_input
+        qr = check_single(text_input)
+        q_var, _ = quality_variant(qr.status)
+
+        render_kpi_row([
+            {"label": "Gate Verdict", "value": qr.status, "sub": "BLOCK stops inference", "tone": q_var},
+            {"label": "Input Length", "value": str(len(text_input.strip())) if text_input else "0", "sub": "Trimmed char count", "tone": "info"},
+            {"label": "Reasons Count", "value": str(len(qr.reasons)), "sub": "Triggered rules", "tone": q_var},
+            {"label": "SHA-256 Digest", "value": f"{qr.text_hash[:14]}..." if qr.text_hash else "N/A", "sub": "Audit identifier", "tone": ""},
+        ])
+
+        if qr.status == "BLOCK":
+            render_callout(f"<strong>BLOCKED:</strong> Reasons: <code>{html.escape(str(qr.reasons))}</code>", "danger")
+        elif qr.status == "WARN":
+            render_callout(f"<strong>WARNING:</strong> Input proceeds with truncation/flag. Reasons: <code>{html.escape(str(qr.reasons))}</code>", "warn")
+        else:
+            render_callout("<strong>PASS:</strong> Input satisfies all length, encoding, and schema constraints.", "pass")
+
+    st.markdown('<div class="ds-card-title" style="margin-top:8px;">Quality Gate Rule Matrix</div>', unsafe_allow_html=True)
+    rules_df = pd.DataFrame([
+        {"Check Condition": "Null or non-string input", "Verdict": "BLOCK", "Action": "Reject before inference"},
+        {"Check Condition": "Empty or whitespace-only text", "Verdict": "BLOCK", "Action": "Reject before inference"},
+        {"Check Condition": "Length < 10 characters", "Verdict": "BLOCK", "Action": "Reject before inference"},
+        {"Check Condition": "UTF-8 encoding error", "Verdict": "BLOCK", "Action": "Reject before inference"},
+        {"Check Condition": "Length > 4,000 characters", "Verdict": "WARN", "Action": "Truncate to max_text_length and flag"},
+        {"Check Condition": "Duplicate text hash in batch", "Verdict": "WARN", "Action": "Flag duplicate row index"},
+        {"Check Condition": "Valid normalized UTF-8 text", "Verdict": "PASS", "Action": "Proceed to inference"},
+    ])
+    st.dataframe(rules_df, width="stretch", hide_index=True)
+
+
+# ─── Page 6: Monitoring ───────────────────────────────────────────────────────
+elif page == "Monitoring":
+    batch_results = st.session_state.batch_results if st.session_state.batch_results else None
+    snapshot = get_monitoring_snapshot(LOG_PATH, batch_results=batch_results)
+
+    health = snapshot.get("health_status", "NO_DATA")
+    health_var = "pass" if health == "NORMAL" else ("warn" if health == "WARNING" else ("block" if health == "RETRAIN_REVIEW" else "muted"))
+
+    render_page_header(
+        "Telemetry",
+        "Operational Monitoring & Drift (PSI)",
+        "Aggregated from sanitized audit logs (hash & char-length only — zero raw review text stored). Online Macro-F1 waits for delayed ground-truth labels.",
+        right_badge_html=semantic_pill(f"Health: {health}", health_var, "activity"),
+    )
+
+    col_warn, col_refresh = st.columns([5.2, 1.2], vertical_alignment="center")
+    with col_warn:
+        if snapshot.get("warnings"):
+            for w in snapshot.get("warnings", []):
+                render_callout(f"Threshold alert triggered: <code>{html.escape(str(w))}</code>", "warn")
+        else:
+            render_callout("All operational metrics within configured limits.", "pass")
+    with col_refresh:
+        if st.button("Refresh Snapshot", width="stretch"):
+            st.rerun()
+
+    total = snapshot.get("total_requests", 0)
+    conf_mean = snapshot.get("confidence_mean")
+    lat_p50 = snapshot.get("latency_p50_ms")
+    lat_p95 = snapshot.get("latency_p95_ms")
+    psi_val = snapshot.get("psi_text_length")
+
+    render_kpi_row([
+        {"label": "Total Requests", "value": str(total), "sub": f"Version: {snapshot.get('model_version', 'N/A')}", "tone": "info"},
+        {"label": "Block / Missing Rate", "value": f"{snapshot.get('block_rate', 0):.1%}" if total else "N/A", "sub": "Alert if > 5%", "tone": "warn" if snapshot.get("block_rate", 0) > 0.05 else "pass"},
+        {"label": "Human Review Rate", "value": f"{snapshot.get('human_review_rate', 0):.1%}" if total else "N/A", "sub": "Alert if > 30%", "tone": "warn" if snapshot.get("human_review_rate", 0) > 0.30 else "pass"},
+        {"label": "Length PSI (vs Train)", "value": f"{psi_val:.4f}" if psi_val is not None else "Pending", "sub": str(snapshot.get("psi_status", "N/A")), "tone": "warn" if (psi_val or 0) >= 0.10 else "pass"},
+        {"label": "Latency p50 / p95", "value": f"{lat_p50:.1f} ms" if lat_p50 is not None else "N/A", "sub": f"p95: {lat_p95} ms" if lat_p95 is not None else "p95 needs >= 20 reqs", "tone": "info"},
+        {"label": "Online Macro-F1", "value": "Pending Labels", "sub": str(snapshot.get("macro_f1_offline", "pending_delayed_labels")), "tone": "muted"},
+    ], columns=3)
+
+    c1, c2 = st.columns(2, gap="medium")
+    label_dist = snapshot.get("label_distribution", {})
+    with c1:
+        st.markdown('<div class="ds-card-title">Prediction Label Distribution</div>', unsafe_allow_html=True)
+        if label_dist:
+            dist_df = pd.DataFrame(list(label_dist.items()), columns=["Label", "Count"])
+            render_distribution_chart(dist_df, "Label", "Count")
+        else:
+            render_callout("No prediction distribution recorded yet.", "info")
+
+    qual_dist = snapshot.get("quality_distribution", {})
+    with c2:
+        st.markdown('<div class="ds-card-title">Quality Gate Distribution</div>', unsafe_allow_html=True)
+        if qual_dist:
+            q_df = pd.DataFrame(list(qual_dist.items()), columns=["Status", "Count"])
+            render_distribution_chart(q_df, "Status", "Count")
+        else:
+            render_callout("No quality gate records yet.", "info")
+
+    with st.expander("Recent Audit Log (Last 20 Entries — SHA-256 Hash Only, Zero Raw Text)"):
+        logs = read_recent_logs(LOG_PATH, n=20)
+        if logs:
+            log_df = pd.DataFrame(logs)
+            for col in ("raw_text", "text", "review"):
+                if col in log_df.columns:
+                    log_df = log_df.drop(columns=[col])
+            st.dataframe(log_df, width="stretch", hide_index=True)
+        else:
+            render_callout("No log entries yet. Run Single or Batch Prediction first.", "info")
+
+
+# ─── Page 7: Human Review Queue ───────────────────────────────────────────────
 elif page == "Human Review Queue":
     render_page_header(
         "Moderation Queue",
         "Human Review Queue",
-        "Flags low-confidence predictions, Human_Fake, AI_Generated, WARN inputs, and high-risk items without modifying predicted labels.",
+        "Flags low-confidence predictions, Human_Fake, AI_Generated, WARN inputs, and high-risk items without altering predicted labels.",
         right_badge_html=semantic_pill(f"{pending_review_count} Pending", "warn" if pending_review_count else "pass", "alert" if pending_review_count else "check"),
     )
 
@@ -662,172 +878,3 @@ elif page == "Human Review Queue":
     if resolved:
         with st.expander(f"Resolved Items ({len(resolved)})"):
             st.dataframe(pd.DataFrame(resolved), width="stretch", hide_index=True)
-
-
-# ─── Page 5: Explainability & Evidence ────────────────────────────────────────
-elif page == "Explainability & Evidence":
-    render_page_header(
-        "Signal Inspection",
-        "Explainability & Supporting Evidence",
-        "Indirect decision signals (confidence margin, length, quality flags, triage risk) without unverified token attribution.",
-        right_badge_html=semantic_pill("Non-Causal Signals", "info", "info"),
-    )
-
-    render_callout(
-        "<strong>Evidence hỗ trợ, không phải causal explanation.</strong> Token-level highlighting (SHAP / Integrated Gradients) "
-        "is intentionally disabled until a verified attribution method is benchmarked.",
-        "warn",
-    )
-
-    text_input = st.text_area(
-        "Review Text for Signal Inspection",
-        value=st.session_state.evidence_text_draft or st.session_state.single_text_draft,
-        height=150,
-        placeholder="Enter review text to inspect confidence margin and quality signals...",
-    )
-    if st.button("Inspect Signals", type="primary"):
-        st.session_state.evidence_text_draft = text_input
-        if not text_input or not text_input.strip():
-            render_callout("Enter review text first.", "danger")
-        else:
-            pred = get_predictor().predict_one(text_input)
-            render_prediction_card(pred)
-
-            probs = sorted(
-                [p for p in (pred.get("p_authentic"), pred.get("p_fake"), pred.get("p_ai")) if p is not None],
-                reverse=True,
-            )
-            margin = (probs[0] - probs[1]) if len(probs) >= 2 else None
-            q_reasons = pred.get("quality_reasons", [])
-
-            st.markdown('<div class="ds-card-title">Supporting Decision Signals</div>', unsafe_allow_html=True)
-            render_kpi_row([
-                {"label": "Character Count", "value": str(len(text_input.strip())), "sub": "After whitespace trim", "tone": "info"},
-                {"label": "Top-1 vs Top-2 Margin", "value": f"{margin:.4f}" if margin is not None else "N/A", "sub": "Lower = higher ambiguity", "tone": "warn" if (margin or 1.0) < 0.15 else "pass"},
-                {"label": "Quality Flags", "value": str(len(q_reasons)), "sub": pred.get("quality_status", "N/A"), "tone": "warn" if q_reasons else "pass"},
-                {"label": "Risk Score", "value": f"{pred.get('risk_score', 0):.3f}", "sub": "base (1-conf) + label/warn bonus", "tone": ""},
-            ])
-            if q_reasons:
-                render_callout(f"Active Quality Flags: <code>{html.escape(str(q_reasons))}</code>", "warn")
-
-
-# ─── Page 6: Quality Gate ─────────────────────────────────────────────────────
-elif page == "Quality Gate":
-    render_page_header(
-        "Pre-Inference Guardrails",
-        "Quality Gate Inspector",
-        "Test input sanitization rules interactively. Inputs marked BLOCK are stopped before reaching the model.",
-        right_badge_html=semantic_pill("Pre-Inference Check", "pass", "shield"),
-    )
-
-    st.markdown("**Test Edge-Case Presets**")
-    q_cols = st.columns(len(QUALITY_PRESETS))
-    for idx, (lbl, txt) in enumerate(QUALITY_PRESETS.items()):
-        if q_cols[idx].button(lbl, key=f"q_preset_{idx}", width="stretch"):
-            st.session_state.quality_text_draft = txt
-
-    text_input = st.text_area(
-        "Test Text Input",
-        value=st.session_state.quality_text_draft,
-        height=140,
-        placeholder="Enter any text (or load a preset above) to inspect PASS / WARN / BLOCK behavior...",
-    )
-
-    if st.button("Run Quality Check", type="primary"):
-        st.session_state.quality_text_draft = text_input
-        qr = check_single(text_input)
-        q_var, q_icon = quality_variant(qr.status)
-
-        render_kpi_row([
-            {"label": "Gate Verdict", "value": qr.status, "sub": "BLOCK stops inference", "tone": q_var},
-            {"label": "Input Length", "value": str(len(text_input.strip())) if text_input else "0", "sub": "Trimmed char count", "tone": "info"},
-            {"label": "Reasons Count", "value": str(len(qr.reasons)), "sub": "Triggered rules", "tone": q_var},
-            {"label": "SHA-256 Digest", "value": f"{qr.text_hash[:14]}..." if qr.text_hash else "N/A", "sub": "Audit identifier", "tone": ""},
-        ])
-
-        if qr.status == "BLOCK":
-            render_callout(f"<strong>BLOCKED:</strong> Reasons: <code>{html.escape(str(qr.reasons))}</code>", "danger")
-        elif qr.status == "WARN":
-            render_callout(f"<strong>WARNING:</strong> Input proceeds with truncation/flag. Reasons: <code>{html.escape(str(qr.reasons))}</code>", "warn")
-        else:
-            render_callout("<strong>PASS:</strong> Input satisfies all length, encoding, and schema constraints.", "pass")
-
-    st.markdown('<div class="ds-card-title" style="margin-top:8px;">Quality Gate Rule Matrix</div>', unsafe_allow_html=True)
-    rules_df = pd.DataFrame([
-        {"Check Condition": "Null or non-string input", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "Empty or whitespace-only text", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "Length < 10 characters", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "UTF-8 encoding error", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "Length > 4,000 characters", "Verdict": "WARN", "Action": "Truncate to max_length and flag"},
-        {"Check Condition": "Duplicate text hash in batch", "Verdict": "WARN", "Action": "Flag duplicate row index"},
-        {"Check Condition": "Valid normalized UTF-8 text", "Verdict": "PASS", "Action": "Proceed to inference"},
-    ])
-    st.dataframe(rules_df, width="stretch", hide_index=True)
-
-
-# ─── Page 7: Monitoring ───────────────────────────────────────────────────────
-elif page == "Monitoring":
-    batch_results = st.session_state.batch_results if st.session_state.batch_results else None
-    snapshot = get_monitoring_snapshot(LOG_PATH, batch_results=batch_results)
-
-    health = snapshot.get("health_status", "NO_DATA")
-    health_var = "pass" if health == "NORMAL" else ("warn" if health == "WARNING" else ("block" if health == "RETRAIN_REVIEW" else "muted"))
-
-    col_head, col_refresh = st.columns([5.2, 1.2], vertical_alignment="center")
-    with col_head:
-        render_page_header(
-            "Telemetry",
-            "Operational Monitoring",
-            "Aggregated from sanitized audit logs (no raw text stored). Macro-F1 stays pending until delayed ground-truth labels arrive.",
-            right_badge_html=semantic_pill(f"Health: {health}", health_var, "activity"),
-        )
-    with col_refresh:
-        if st.button("Refresh Snapshot", width="stretch"):
-            st.rerun()
-
-    for w in snapshot.get("warnings", []):
-        render_callout(f"Threshold alert triggered: <code>{html.escape(str(w))}</code>", "warn")
-
-    total = snapshot.get("total_requests", 0)
-    conf_mean = snapshot.get("confidence_mean")
-    lat_p50 = snapshot.get("latency_p50_ms")
-    lat_p95 = snapshot.get("latency_p95_ms")
-
-    render_kpi_row([
-        {"label": "Total Requests", "value": str(total), "sub": "Batch or audit history", "tone": "info"},
-        {"label": "Block Rate", "value": f"{snapshot.get('block_rate', 0):.1%}" if total else "N/A", "sub": "Alert if > 5%", "tone": "warn" if snapshot.get("block_rate", 0) > 0.05 else "pass"},
-        {"label": "Human Review Rate", "value": f"{snapshot.get('human_review_rate', 0):.1%}" if total else "N/A", "sub": "Alert if > 30%", "tone": "warn" if snapshot.get("human_review_rate", 0) > 0.30 else "pass"},
-        {"label": "Mean Confidence", "value": f"{conf_mean:.3f}" if conf_mean is not None else "N/A", "sub": "Alert if < 0.550", "tone": "info"},
-        {"label": "Latency p50 / p95", "value": f"{lat_p50:.1f} ms" if lat_p50 is not None else "N/A", "sub": f"p95: {lat_p95} ms" if lat_p95 is not None else "p95 needs >= 20 reqs", "tone": ""},
-        {"label": "Online Macro-F1", "value": "Pending Labels", "sub": str(snapshot.get("macro_f1_offline", "pending_delayed_labels")), "tone": "muted"},
-    ])
-
-    c1, c2 = st.columns(2, gap="medium")
-    label_dist = snapshot.get("label_distribution", {})
-    with c1:
-        st.markdown('<div class="ds-card-title">Prediction Label Distribution</div>', unsafe_allow_html=True)
-        if label_dist:
-            dist_df = pd.DataFrame(list(label_dist.items()), columns=["Label", "Count"])
-            render_distribution_chart(dist_df, "Label", "Count")
-        else:
-            render_callout("No prediction distribution recorded yet.", "info")
-
-    qual_dist = snapshot.get("quality_distribution", {})
-    with c2:
-        st.markdown('<div class="ds-card-title">Quality Gate Distribution</div>', unsafe_allow_html=True)
-        if qual_dist:
-            q_df = pd.DataFrame(list(qual_dist.items()), columns=["Status", "Count"])
-            render_distribution_chart(q_df, "Status", "Count")
-        else:
-            render_callout("No quality gate records yet.", "info")
-
-    with st.expander("Recent Audit Log (Last 20 Entries — Hash Only, No Raw Text)"):
-        logs = read_recent_logs(LOG_PATH, n=20)
-        if logs:
-            log_df = pd.DataFrame(logs)
-            for col in ("raw_text", "text", "review"):
-                if col in log_df.columns:
-                    log_df = log_df.drop(columns=[col])
-            st.dataframe(log_df, width="stretch", hide_index=True)
-        else:
-            render_callout("No log entries yet. Run Single or Batch Prediction first.", "info")
