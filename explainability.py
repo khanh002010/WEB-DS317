@@ -19,12 +19,12 @@ DISCLAIMER = (
 
 def _length_bucket(char_count: int) -> str:
     if char_count < 100:
-        return "short (<100 chars)"
+        return "Ngắn (<100 ký tự)"
     if char_count < 500:
-        return "medium (100-499 chars)"
+        return "Trung bình (100-499 ký tự)"
     if char_count < 1500:
-        return "long (500-1499 chars)"
-    return "very_long (>=1500 chars)"
+        return "Dài (500-1,499 ký tự)"
+    return "Rất dài (>=1,500 ký tự)"
 
 
 def explain_prediction(text: str, prediction: dict, thresholds: Optional[dict] = None) -> dict:

@@ -451,7 +451,7 @@ def render_demo_banner(demo_mode: bool, verified: bool, fallback_reason: Optiona
     if demo_mode:
         icon = svg_icon("alert", size=17, color="#B45309")
         detail = html.escape(fallback_reason) if fallback_reason else (
-            "Using deterministic mock predictor. Outputs must not be cited in experimental reports."
+            "Đang chạy Mock Predictor xác định trước. Không dùng kết quả này làm số liệu báo cáo thực nghiệm."
         )
         st.markdown(
             f'<div class="ds-demo-strip" role="status">'
@@ -466,18 +466,18 @@ def render_demo_banner(demo_mode: bool, verified: bool, fallback_reason: Optiona
         st.markdown(
             f'<div class="ds-demo-strip" role="status">'
             f'<div style="display:flex;align-items:center;gap:8px;">{icon}'
-            f'<span><strong>UNVERIFIED CHECKPOINT:</strong> Model verification flag is false in manifest.</span></div>'
+            f'<span><strong>CHECKPOINT CHƯA XÁC MINH:</strong> Cờ kiểm chứng (verified) trong manifest đang là false.</span></div>'
             f'{semantic_pill("Unverified", "warn")}'
             f'</div>',
             unsafe_allow_html=True,
         )
     else:
         icon = svg_icon("check", size=17, color="#065F46")
-        lbl = html.escape(model_label or "Locked Checkpoint")
+        lbl = html.escape(model_label or "Checkpoint đã khóa")
         st.markdown(
             f'<div class="ds-callout ds-callout-pass" role="status" style="justify-content:space-between;align-items:center;">'
             f'<div style="display:flex;align-items:center;gap:8px;">{icon}'
-            f'<span><strong>OFFICIAL CHECKPOINT VERIFIED:</strong> {lbl} — SHA-256 verified, text-only input policy enforced.</span></div>'
+            f'<span><strong>CHECKPOINT CHÍNH THỨC ĐÃ XÁC MINH:</strong> {lbl} — Khớp SHA-256, chỉ nhận input <code>text</code>.</span></div>'
             f'{semantic_pill("Verified Artifact", "pass")}'
             f'</div>',
             unsafe_allow_html=True,

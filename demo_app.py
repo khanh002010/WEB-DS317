@@ -1,7 +1,7 @@
 """
 demo_app.py
-Streamlit web demo — 3-class review classification.
-Calls backend contracts exclusively (predictor.run_single, predictor.run_batch_with_summary,
+Streamlit web demo — Phân loại review 3 lớp (DS317).
+Chỉ gọi backend interfaces (predictor.run_single, predictor.run_batch_with_summary,
 explainability.explain_prediction, quality_gate, risk_policy, monitoring, model_loader).
 
 Run:
@@ -22,9 +22,9 @@ from audit_logger import read_recent_logs
 from explainability import explain_prediction
 from model_loader import get_model_manifest, load_predictor
 from monitoring import get_monitoring_snapshot
+from predictor import OUTPUT_SCHEMA_COLUMNS, run_batch_with_summary, run_single
 from quality_gate import check_dataframe_schema, check_single
 from risk_policy import assign_business_action, load_thresholds, should_human_review
-from predictor import OUTPUT_SCHEMA_COLUMNS, run_batch_with_summary, run_single
 from ui_components import (
     action_variant,
     inject_design_system_css,
@@ -41,9 +41,9 @@ from ui_components import (
     svg_icon,
 )
 
-# ─── Page Configuration (must be first Streamlit call) ────────────────────────
+# ─── Cấu hình trang (bắt buộc là lệnh Streamlit đầu tiên) ─────────────────────
 st.set_page_config(
-    page_title="DS317 Review Triage Console",
+    page_title="DS317 — Phân loại Review 3 Lớp",
     page_icon=None,
     layout="wide",
     initial_sidebar_state="expanded",
@@ -64,25 +64,25 @@ def _load_single_presets() -> dict:
                 data = json.load(f)
             samples = data.get("samples", [])
             if samples:
-                return {f"TV2 Sample #{i + 1}": s["text"] for i, s in enumerate(samples[:4])}
+                return {f"TV2 Mẫu #{i + 1}": s["text"] for i, s in enumerate(samples[:4])}
         except Exception:
             pass
     return {
-        "Authentic Purchase Review": "This is a great product. I really love it and would highly recommend it to everyone.",
-        "Promotional / Suspicious": "I suspect this review is fake. The writing style seems unnatural and too promotional.",
-        "AI-Like Phrasing": "This seems like an AI-generated review. It lacks any personal experience or details.",
-        "Mixed Experience": "Decent product for the price point. Would have liked better instructions included though.",
+        "Mẫu Review Thật": "This is a great product. I really love it and would highly recommend it to everyone.",
+        "Mẫu Nghi ngờ Fake": "I suspect this review is fake. The writing style seems unnatural and too promotional.",
+        "Mẫu Giọng văn AI": "This seems like an AI-generated review. It lacks any personal experience or details.",
+        "Mẫu Hỗn hợp": "Decent product for the price point. Would have liked better instructions included though.",
     }
 
 
 SAMPLE_SINGLE_PRESETS = _load_single_presets()
 
 QUALITY_PRESETS = {
-    "Valid Review": "Great product with solid build quality. Arrived on time and works cleanly.",
-    "Empty / Whitespace": "     \n\t   ",
-    "Too Short (<10 chars)": "Good",
-    "Oversized (>4000 chars)": "A detailed review sentence repeated to test truncation behavior. " * 80,
-    "Unicode + Emoji Text": "Sản phẩm rất tốt, đóng gói cẩn thận và giao hàng nhanh chóng! 👍🎉",
+    "Review hợp lệ": "Great product with solid build quality. Arrived on time and works cleanly.",
+    "Rỗng / Khoảng trắng": "     \n\t   ",
+    "Quá ngắn (<10 ký tự)": "Good",
+    "Quá dài (>4000 ký tự)": "A detailed review sentence repeated to test truncation behavior. " * 80,
+    "Unicode + Emoji": "Sản phẩm rất tốt, đóng gói cẩn thận và giao hàng nhanh chóng! 👍🎉",
 }
 
 NAV_ITEMS = [
@@ -95,7 +95,7 @@ NAV_ITEMS = [
     "Human Review Queue",
 ]
 
-# ─── Session Initialization ───────────────────────────────────────────────────
+# ─── Khởi tạo Session State ───────────────────────────────────────────────────
 if "session_id" not in st.session_state:
     st.session_state.session_id = str(uuid.uuid4())[:8]
 if "review_queue" not in st.session_state:
@@ -149,9 +149,9 @@ def _enqueue_if_needed(pred: dict, text_hash: str, source: str) -> bool:
 
 
 def render_prediction_card(pred: dict) -> None:
-    """Render structured prediction verdict, KPI metrics, Altair bars, and JSON payload."""
+    """Hiển thị thẻ kết quả dự đoán, KPI cards, biểu đồ probability và payload JSON."""
     if pred is None:
-        render_callout("No prediction available.", "warn")
+        render_callout("Chưa có kết quả dự đoán.", "warn")
         return
 
     label_name = pred.get("predicted_label_name")
@@ -173,9 +173,9 @@ def render_prediction_card(pred: dict) -> None:
         f'<div class="ds-card" style="padding:16px 20px;">'
         f'<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">'
         f'<div>'
-        f'<div class="ds-kpi-label" style="margin-bottom:6px;">Prediction Verdict</div>'
+        f'<div class="ds-kpi-label" style="margin-bottom:6px;">Kết quả phân loại (Prediction Verdict)</div>'
         f'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
-        f'{semantic_pill(label_name or "BLOCKED (No Inference)", lbl_var, lbl_icon)}'
+        f'{semantic_pill(label_name or "BLOCKED (Không suy luận)", lbl_var, lbl_icon)}'
         f'{semantic_pill(f"Quality: {quality}", q_var, q_icon)}'
         f'{semantic_pill(f"Action: {action}", act_var)}'
         f'</div></div>'
@@ -195,13 +195,13 @@ def render_prediction_card(pred: dict) -> None:
         {
             "label": "Risk Score (Triage Proxy)",
             "value": f"{risk:.3f}" if risk is not None else "N/A",
-            "sub": "Not calibrated fraud prob",
+            "sub": "Không phải xác suất calibrated",
             "tone": "warn" if (risk or 0) >= 0.60 else "pass",
         },
         {
             "label": "Business Action",
             "value": action,
-            "sub": "Policy from config_demo.json",
+            "sub": "Theo policy config_demo.json",
             "tone": act_var if act_var in ("pass", "warn", "block") else "info",
         },
         {
@@ -215,26 +215,26 @@ def render_prediction_card(pred: dict) -> None:
     if p_a is not None and p_f is not None and p_ai is not None:
         left, right = st.columns([3, 2], gap="medium")
         with left:
-            st.markdown('<div class="ds-card-title">Class Probability Distribution</div>', unsafe_allow_html=True)
+            st.markdown('<div class="ds-card-title">Phân bố Class Probability</div>', unsafe_allow_html=True)
             render_probability_chart(p_a, p_f, p_ai)
         with right:
             render_spec_card(
-                "Probability Table (Exact)",
+                "Bảng Probability chi tiết",
                 [
                     ("0 — Human_Authentic", f"{p_a:.4f}"),
                     ("1 — Human_Fake", f"{p_f:.4f}"),
                     ("2 — AI_Generated", f"{p_ai:.4f}"),
-                    ("Probability Sum", f"{(p_a + p_f + p_ai):.4f}"),
+                    ("Tổng Probability", f"{(p_a + p_f + p_ai):.4f}"),
                     ("request_id", str(pred.get("request_id", "N/A"))[:14] + "..."),
                 ],
                 icon="activity",
             )
 
-    with st.expander("Technical Prediction Payload (JSON)"):
+    with st.expander("Payload kỹ thuật đầy đủ (JSON)"):
         st.json({k: v for k, v in pred.items() if k not in ("normalized_text",)})
 
 
-# ─── Sidebar & Runtime Model Resolution ───────────────────────────────────────
+# ─── Sidebar & Thông tin Runtime ──────────────────────────────────────────────
 predictor = get_predictor()
 runtime_info = predictor.get_model_info()
 model_info = _get_model_info()
@@ -260,25 +260,25 @@ with st.sidebar:
         st.markdown(semantic_pill("OFFICIAL TV2 CHECKPOINT", "pass", "check"), unsafe_allow_html=True)
 
     st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
-    page = st.radio("Workspace Views", NAV_ITEMS, label_visibility="collapsed")
+    page = st.radio("Điều hướng", NAV_ITEMS, label_visibility="collapsed")
 
     st.markdown("---")
     ckpt_hash = str(runtime_info.get("checkpoint_sha256", "N/A"))
     short_ckpt = f"{ckpt_hash[:12]}..." if len(ckpt_hash) > 16 else ckpt_hash
     render_spec_card(
-        "Active Runtime Model",
+        "Runtime Model đang chạy",
         [
             ("Model", str(runtime_info.get("model_name", "N/A"))),
             ("Version", str(runtime_info.get("version", runtime_info.get("model_version", "N/A")))),
             ("SHA-256", short_ckpt),
             ("Device", str(runtime_info.get("device", "wasm/cpu"))),
             ("Input Policy", "text-only"),
-            ("Review Queue", f"{pending_review_count} pending"),
+            ("Review Queue", f"{pending_review_count} chờ xử lý"),
         ],
         icon="cpu",
     )
 
-# ─── Global Top Environment Banner ────────────────────────────────────────────
+# ─── Banner trạng thái toàn cục ───────────────────────────────────────────────
 render_demo_banner(
     demo_mode=runtime_demo_mode,
     verified=runtime_verified,
@@ -287,7 +287,7 @@ render_demo_banner(
 )
 
 
-# ─── Page 1: Overview ─────────────────────────────────────────────────────────
+# ─── Màn hình 1: Overview ─────────────────────────────────────────────────────
 if page == "Overview":
     badge = semantic_pill(
         "MOCK_FALLBACK" if runtime_demo_mode else "TV2_VERIFIED",
@@ -295,9 +295,9 @@ if page == "Overview":
         "alert" if runtime_demo_mode else "check",
     )
     render_page_header(
-        "System Overview — Step 8",
-        "3-Class Review Classification Console",
-        "Model-agnostic Streamlit prototype enforcing strict text-only input policy, pre-inference quality gating, and policy-driven triage.",
+        "Tổng quan hệ thống — Bước 8",
+        "Hệ thống Phân loại Review 3 Lớp",
+        "Nguyên mẫu Streamlit (model-agnostic) chỉ nhận input text, kiểm soát bằng Quality Gate trước suy luận và gán business_action theo Risk Policy.",
         right_badge_html=badge,
     )
 
@@ -310,7 +310,7 @@ if page == "Overview":
 
     render_kpi_row([
         {
-            "label": "Active Version",
+            "label": "Version đang chạy",
             "value": str(runtime_info.get("model_version", "N/A")),
             "sub": str(model_info.get("model_family", "deberta-v3-base")),
             "tone": "info",
@@ -318,7 +318,7 @@ if page == "Overview":
         {
             "label": "Test Macro-F1 (Locked)",
             "value": f"{macro_f1:.4f}" if macro_f1 is not None else "N/A",
-            "sub": f"Val: {val_macro_f1:.4f} (validation_metrics.json)" if val_macro_f1 else "Source: test_metrics.json",
+            "sub": f"Val: {val_macro_f1:.4f} (validation_metrics.json)" if val_macro_f1 else "Nguồn: test_metrics.json",
             "tone": "pass" if macro_f1 is not None else "warn",
         },
         {
@@ -329,14 +329,14 @@ if page == "Overview":
         },
         {
             "label": "CPU Latency p50",
-            "value": f"{lat_p50:.2f} ms" if lat_p50 is not None else "Pending run",
-            "sub": f"p95: {metrics.get('latency_p95_ms')} ms" if metrics.get("latency_p95_ms") else "Measured locally",
+            "value": f"{lat_p50:.2f} ms" if lat_p50 is not None else "Chờ đo",
+            "sub": f"p95: {metrics.get('latency_p95_ms')} ms" if metrics.get("latency_p95_ms") else "Đo thực tế trên CPU",
             "tone": "info",
         },
         {
             "label": "Confidence Threshold",
             "value": f"{thresholds.get('confidence_low', 0.60):.2f}",
-            "sub": "Source: config_demo.json",
+            "sub": "Nguồn: config_demo.json",
             "tone": "",
         },
     ])
@@ -345,14 +345,14 @@ if page == "Overview":
     with col_left:
         st.markdown(
             '<div class="ds-card">'
-            f'<div class="ds-card-title">{svg_icon("layers", 16, "#1E40AF")}Target Taxonomy & Input Contract</div>'
+            f'<div class="ds-card-title">{svg_icon("layers", 16, "#1E40AF")}Nhãn mục tiêu & Quy tắc Input Contract</div>'
             '<div style="display:flex;flex-direction:column;gap:10px;font-size:0.88rem;color:#334155;">'
-            f'<div>{semantic_pill("0 — Human_Authentic", "pass", "check")} &nbsp;Genuine human review; routed to sampling unless low confidence.</div>'
-            f'<div>{semantic_pill("1 — Human_Fake", "block", "alert")} &nbsp;Deceptive human review; escalated to <code>fraud_review</code>.</div>'
-            f'<div>{semantic_pill("2 — AI_Generated", "warn", "cpu")} &nbsp;Synthetic LLM review text; escalated to <code>content_review</code>.</div>'
+            f'<div>{semantic_pill("0 — Human_Authentic", "pass", "check")} &nbsp;Review thật từ người mua; lấy mẫu ngẫu nhiên trừ khi Confidence thấp.</div>'
+            f'<div>{semantic_pill("1 — Human_Fake", "block", "alert")} &nbsp;Review giả mạo từ người viết; chuyển xử lý <code>fraud_review</code>.</div>'
+            f'<div>{semantic_pill("2 — AI_Generated", "warn", "cpu")} &nbsp;Review do AI sinh ra; chuyển kiểm duyệt <code>content_review</code>.</div>'
             '<hr style="border:none;border-top:1px solid #F1F5F9;margin:4px 0;">'
-            '<div><strong>Strict Input Contract (P_RAW / text-only):</strong> Accepts <code>text</code> only. '
-            'Columns <code>rating</code>, <code>category</code>, <code>label_name</code>, and <code>label</code> are excluded from inference.</div>'
+            '<div><strong>Hợp đồng Input chặt chẽ (P_RAW / text-only):</strong> Chỉ đọc duy nhất cột <code>text</code>. '
+            'Các cột <code>rating</code>, <code>category</code>, <code>label_name</code> và <code>label</code> bị loại bỏ khỏi suy luận.</div>'
             '</div></div>',
             unsafe_allow_html=True,
         )
@@ -362,43 +362,43 @@ if page == "Overview":
         stab_std = metrics.get("stability_5_seeds_macro_f1_std")
         stab_str = f"{stab_mean:.4f} ± {stab_std:.4f}" if stab_mean is not None else "N/A"
         render_spec_card(
-            "Model, Stability & Source Artifacts",
+            "Thông tin Model, Stability & Nguồn Artifact",
             [
-                ("model_name", str(model_info.get("model_name", "N/A"))),
-                ("method_id", str(model_info.get("method_id", "N/A"))),
-                ("checkpoint_sha256", str(model_info.get("checkpoint_sha256", "N/A"))),
-                ("dataset_version", str(model_info.get("dataset_version", "N/A"))),
-                ("selection_split / metric", f"{model_info.get('selection_split')} / {model_info.get('selection_metric')}"),
-                ("5-Seed Stability (2026-2030)", f"{stab_str} (stability_report.json)"),
-                ("threshold_source", str(thresholds.get("source", "config_demo.json"))),
-                ("verified (local TV2)", str(runtime_verified)),
+                ("Tên Model", str(model_info.get("model_name", "N/A"))),
+                ("Method ID", str(model_info.get("method_id", "N/A"))),
+                ("Checkpoint SHA-256", str(model_info.get("checkpoint_sha256", "N/A"))),
+                ("Dataset Version", str(model_info.get("dataset_version", "N/A"))),
+                ("Selection Split / Metric", f"{model_info.get('selection_split')} / {model_info.get('selection_metric')}"),
+                ("5-Seed Stability (2026–2030)", f"{stab_str} (stability_report.json)"),
+                ("Nguồn Threshold", "config_demo.json (minh họa, chưa định lượng SLA; không chọn từ tập Test)"),
+                ("Trạng thái Verified (local TV2)", str(runtime_verified)),
             ],
             icon="shield",
         )
 
     render_callout(
-        "<strong>Scope & Disclosed Limitations:</strong> Named strictly as <code>DeBERTa-v3-base + CoCoDet/CSM-Loss</code> "
-        "(NOT full CoCoNUTS because auxiliary losses <code>L_con, L_sty, L_mode</code> lack labels in this 3-class dataset). "
-        "Single locked checkpoint uses <code>seed=2026</code> (5-seed stability reported separately). "
-        "<code>risk_score</code> is a heuristic triage proxy (not calibrated fraud probability) and default threshold <code>0.60</code> "
-        "comes from <code>config_demo.json</code> (chưa định lượng SLA trên production; KHÔNG chọn từ tập Test).",
+        "<strong>Phạm vi & Giới hạn công bố:</strong> Tên chuẩn là <code>DeBERTa-v3-base + CoCoDet/CSM-Loss</code> "
+        "(<strong>không phải full CoCoNUTS</strong> vì tập dữ liệu 3 lớp không có nhãn cho 3 auxiliary losses <code>L_con, L_sty, L_mode</code>). "
+        "Checkpoint khóa dùng đơn seed <code>seed=2026</code> (5-seed stability báo cáo riêng). "
+        "<code>risk_score</code> là triage proxy (không phải xác suất calibrated) và ngưỡng Confidence mặc định <code>0.60</code> "
+        "lấy từ <code>config_demo.json</code> (chưa định lượng Precision–Recall SLA cho production; KHÔNG dùng tập Test để chọn ngưỡng).",
         variant="info",
     )
 
-    with st.expander("Raw Model Manifest (JSON)"):
+    with st.expander("Xem Raw Model Manifest (JSON)"):
         st.json(get_manifest())
 
 
-# ─── Page 2: Single Prediction ────────────────────────────────────────────────
+# ─── Màn hình 2: Single Prediction ────────────────────────────────────────────
 elif page == "Single Prediction":
     render_page_header(
-        "Inference",
-        "Single Review Prediction",
-        "Evaluate one review using only the text field. Quality gate runs before inference and logs SHA-256 hash only.",
+        "Suy luận đơn lẻ",
+        "Single Prediction — Dự đoán từng Review",
+        "Đánh giá 1 review chỉ từ nội dung text. Quality Gate chạy trước khi suy luận và chỉ lưu SHA-256 hash vào Audit Log.",
         right_badge_html=semantic_pill("Text-Only Input", "info", "shield"),
     )
 
-    st.markdown("**Quick Sample Presets (from TV2 `demo_input_05.json`)** *(text only — no metadata features)*")
+    st.markdown("**Chọn nhanh mẫu thử (từ TV2 `demo_input_05.json`)** *(chỉ truyền text — không truyền metadata)*")
     preset_cols = st.columns(len(SAMPLE_SINGLE_PRESETS))
     for idx, (label, sample_txt) in enumerate(SAMPLE_SINGLE_PRESETS.items()):
         if preset_cols[idx].button(label, key=f"single_preset_{idx}", width="stretch"):
@@ -406,15 +406,15 @@ elif page == "Single Prediction":
 
     with st.form("single_prediction_form"):
         text_input = st.text_area(
-            "Review Text",
+            "Nội dung Review (Review Text)",
             value=st.session_state.single_text_draft,
             height=170,
-            placeholder="Paste or type a product review to classify...",
-            help="Input must be plain text (>= 10 characters). Exceeding 4,000 characters triggers WARN and truncation.",
+            placeholder="Nhập hoặc dán nội dung review sản phẩm cần phân loại...",
+            help="Yêu cầu text thuần >= 10 ký tự. Vượt quá 4.000 ký tự sẽ gắn cờ WARN và cắt ngắn trước suy luận.",
         )
         col_btn1, col_btn2, _ = st.columns([1.4, 1, 3.6])
-        submitted = col_btn1.form_submit_button("Run Classification", type="primary", width="stretch")
-        cleared = col_btn2.form_submit_button("Clear", width="stretch")
+        submitted = col_btn1.form_submit_button("Phân loại Review", type="primary", width="stretch")
+        cleared = col_btn2.form_submit_button("Xóa nội dung", width="stretch")
 
     if cleared:
         st.session_state.single_text_draft = ""
@@ -423,7 +423,7 @@ elif page == "Single Prediction":
 
     if submitted:
         st.session_state.single_text_draft = text_input
-        with st.spinner("Running quality gate and model inference..."):
+        with st.spinner("Đang kiểm tra Quality Gate và chạy suy luận model..."):
             pred = run_single(
                 text_input or "",
                 predictor=predictor,
@@ -436,17 +436,17 @@ elif page == "Single Prediction":
 
         if pred.get("quality_status") == "BLOCK":
             render_callout(
-                f"<strong>Input BLOCKED by Quality Gate</strong> — No model inference executed. "
-                f"Reasons: <code>{html.escape(str(pred.get('quality_reasons', [])))}</code>",
+                f"<strong>Input bị chặn bởi Quality Gate (BLOCK)</strong> — Không chạy model. "
+                f"Lý do: <code>{html.escape(str(pred.get('quality_reasons', [])))}</code>",
                 "danger",
             )
         elif flagged:
             render_callout(
-                "Item automatically routed to the <strong>Human Review Queue</strong> based on official risk policy.",
+                "Review được tự động chuyển vào <strong>Human Review Queue</strong> theo Risk Policy chính thức.",
                 "warn",
             )
         else:
-            render_callout("Prediction completed cleanly and recorded to audit log (SHA-256 hash only).", "pass")
+            render_callout("Suy luận hoàn tất và đã ghi vào Audit Log (chỉ lưu SHA-256 hash).", "pass")
 
     if st.session_state.single_last_pred is not None:
         pred = st.session_state.single_last_pred
@@ -454,9 +454,9 @@ elif page == "Single Prediction":
 
         if pred.get("quality_status") != "BLOCK" and pred.get("confidence") is not None:
             official_thr = float(load_thresholds().get("confidence_low", 0.60))
-            st.markdown('<div class="ds-card-title" style="margin-top:8px;">What-If Confidence Threshold Slider (Trade-Off Demo Only)</div>', unsafe_allow_html=True)
+            st.markdown('<div class="ds-card-title" style="margin-top:8px;">What-If Confidence Threshold Slider (Minh họa Trade-Off)</div>', unsafe_allow_html=True)
             what_if_thr = st.slider(
-                "Explore Confidence Threshold (does NOT alter official config_demo.json)",
+                "Thử thay đổi ngưỡng Confidence Threshold (KHÔNG làm thay đổi config_demo.json chính thức)",
                 min_value=0.40,
                 max_value=0.99,
                 value=official_thr,
@@ -471,38 +471,38 @@ elif page == "Single Prediction":
                 thresholds={"confidence_low": what_if_thr},
             )
             render_callout(
-                f"Official threshold (<code>{official_thr:.2f}</code>) → action <code>{pred['business_action']}</code> | "
-                f"Slider what-if (<code>{what_if_thr:.2f}</code>) → simulated action <code>{sim_action}</code>. "
+                f"Threshold chính thức (<code>{official_thr:.2f}</code>) → action <code>{pred['business_action']}</code> | "
+                f"Threshold giả lập (<code>{what_if_thr:.2f}</code>) → simulated action <code>{sim_action}</code>. "
                 f"<em>Slider chỉ minh họa trade-off, không thay đổi ngưỡng chính thức.</em>",
                 "info",
             )
 
 
-# ─── Page 3: Batch Prediction ─────────────────────────────────────────────────
+# ─── Màn hình 3: Batch Prediction ─────────────────────────────────────────────
 elif page == "Batch Prediction":
     render_page_header(
-        "Batch Pipeline",
-        "Batch CSV Prediction & Export",
-        "Upload a CSV containing a 'text' column. Forbidden metadata columns (rating, category, label_name, label) are ignored.",
-        right_badge_html=semantic_pill("13-Column Contract", "info", "layers"),
+        "Pipeline hàng loạt",
+        "Batch Prediction & Xuất kết quả CSV",
+        "Tải lên file CSV có cột text. Mọi cột metadata bị cấm (rating, category, label_name, label) đều bị loại bỏ.",
+        right_badge_html=semantic_pill("Chuẩn Export 13 Cột", "info", "layers"),
     )
 
     col_up, col_s10, col_s50 = st.columns([2.6, 1.2, 1.3], gap="small")
     with col_up:
-        uploaded_file = st.file_uploader("Upload Input CSV (UTF-8, requires 'text' column)", type=["csv"])
+        uploaded_file = st.file_uploader("Tải lên CSV đầu vào (UTF-8, bắt buộc có cột 'text')", type=["csv"])
     with col_s10:
         st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-        run_built_in_10 = st.button("Sample 10 Rows", type="secondary", width="stretch")
+        run_built_in_10 = st.button("Chạy mẫu 10 dòng", type="secondary", width="stretch")
     with col_s50:
         st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-        run_built_in_50 = st.button("TV2 Sample 50 Rows", type="primary", width="stretch")
+        run_built_in_50 = st.button("Chạy TV2 mẫu 50 dòng", type="primary", width="stretch")
 
     df = None
     if uploaded_file is not None:
         try:
             df = pd.read_csv(uploaded_file, encoding="utf-8")
         except Exception as exc:
-            render_callout(f"Failed to read uploaded CSV: <code>{html.escape(str(exc))}</code>", "danger")
+            render_callout(f"Không đọc được file CSV: <code>{html.escape(str(exc))}</code>", "danger")
     elif run_built_in_10:
         df = pd.read_csv(SAMPLE_BATCH_10_PATH, encoding="utf-8") if os.path.exists(SAMPLE_BATCH_10_PATH) else None
     elif run_built_in_50:
@@ -512,18 +512,18 @@ elif page == "Batch Prediction":
         schema_check = check_dataframe_schema(df)
         if not schema_check["schema_ok"]:
             render_callout(
-                f"<strong>Schema Validation Failed:</strong> Missing required columns "
-                f"<code>{html.escape(str(schema_check['missing_columns']))}</code>. CSV must contain a <code>text</code> column.",
+                f"<strong>Lỗi Schema Validation:</strong> Thiếu cột bắt buộc "
+                f"<code>{html.escape(str(schema_check['missing_columns']))}</code>. File CSV phải chứa cột <code>text</code>.",
                 "danger",
             )
         else:
             if schema_check["warnings"]:
                 render_callout(
-                    "Ignored forbidden metadata columns: <code>" + html.escape(", ".join(schema_check["warnings"])) + "</code>",
+                    "Phát hiện cột metadata (đã bỏ qua, KHÔNG đưa vào model): <code>" + html.escape(", ".join(schema_check["warnings"])) + "</code>",
                     "info",
                 )
 
-            with st.spinner(f"Validating and scoring {len(df)} rows through shared backend..."):
+            with st.spinner(f"Đang kiểm tra Quality Gate và suy luận {len(df)} dòng qua backend dùng chung..."):
                 out_df, q_summary, batch_log, _ = run_batch_with_summary(
                     df=df,
                     predictor=predictor,
@@ -546,26 +546,26 @@ elif page == "Batch Prediction":
         total_rows = int(q_summary.get("total", len(out_df)))
 
         render_kpi_row([
-            {"label": "Total Rows", "value": str(total_rows), "sub": "Processed in batch", "tone": "info"},
-            {"label": "Quality PASS", "value": str(q_summary.get("pass_count", 0)), "sub": f"{q_summary.get('pass_rate', 0):.1%} of batch", "tone": "pass"},
-            {"label": "Quality WARN", "value": str(q_summary.get("warn_count", 0)), "sub": "Truncated or duplicate", "tone": "warn"},
-            {"label": "Quality BLOCK", "value": str(q_summary.get("block_count", 0)), "sub": "Rejected pre-inference", "tone": "block"},
-            {"label": "Human Review Rate", "value": f"{hr_count / len(valid):.1%}" if len(valid) else "0.0%", "sub": f"{hr_count}/{len(valid)} scored rows", "tone": "warn" if hr_count else "pass"},
+            {"label": "Tổng số dòng", "value": str(total_rows), "sub": "Đã xử lý trong batch", "tone": "info"},
+            {"label": "Quality PASS", "value": str(q_summary.get("pass_count", 0)), "sub": f"{q_summary.get('pass_rate', 0):.1%} của batch", "tone": "pass"},
+            {"label": "Quality WARN", "value": str(q_summary.get("warn_count", 0)), "sub": "Cắt ngắn hoặc trùng lặp", "tone": "warn"},
+            {"label": "Quality BLOCK", "value": str(q_summary.get("block_count", 0)), "sub": "Chặn trước suy luận", "tone": "block"},
+            {"label": "Tỷ lệ Human Review", "value": f"{hr_count / len(valid):.1%}" if len(valid) else "0.0%", "sub": f"{hr_count}/{len(valid)} dòng đã chấm", "tone": "warn" if hr_count else "pass"},
         ])
 
         render_callout(
-            "Online / uploaded batch has <strong>no ground-truth labels in inference</strong> → "
-            "<code>Macro-F1: pending_delayed_labels</code> (không hiển thị Macro-F1 giả).",
+            "Batch tải lên chưa có nhãn thật trong suy luận → "
+            "<code>Online Macro-F1: pending_delayed_labels</code> (không tính Macro-F1 giả).",
             "info",
         )
 
-        # Interactive Threshold Trade-Off Slider (TIEN_DO_B8.md requirement)
+        # Thanh trượt giả lập đánh đổi Threshold (theo TIEN_DO_B8.md)
         official_thr = float(load_thresholds().get("confidence_low", 0.60))
-        st.markdown('<div class="ds-card-title">Threshold Trade-Off Explorer (What-If Slider Only)</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ds-card-title">Khám phá đánh đổi Threshold (What-If Slider)</div>', unsafe_allow_html=True)
         slider_col1, slider_col2 = st.columns([2, 3], gap="medium")
         with slider_col1:
             sim_thr = st.slider(
-                "Simulated confidence_low threshold",
+                "Giả lập ngưỡng Confidence Threshold (confidence_low)",
                 min_value=0.40,
                 max_value=0.99,
                 value=official_thr,
@@ -578,62 +578,62 @@ elif page == "Batch Prediction":
                 sim_hr_rate = sim_hr_count / len(valid)
                 sim_auto_pass = int(((valid["confidence"] >= sim_thr) & (valid["predicted_label"] == 0)).sum())
                 render_callout(
-                    f"<strong>Official (<code>{official_thr:.2f}</code>):</strong> {hr_count}/{len(valid)} human_review ({hr_count/len(valid):.1%}) &nbsp;|&nbsp; "
+                    f"<strong>Threshold chính thức (<code>{official_thr:.2f}</code>):</strong> {hr_count}/{len(valid)} human_review ({hr_count/len(valid):.1%}) &nbsp;|&nbsp; "
                     f"<strong>Slider (<code>{sim_thr:.2f}</code>):</strong> {sim_hr_count}/{len(valid)} human_review ({sim_hr_rate:.1%}), "
                     f"<code>allow_with_sampling</code> = {sim_auto_pass}. "
-                    f"<em>(Không sửa threshold chính thức trong config_demo.json)</em>",
+                    f"<em>(Không sửa Threshold chính thức trong config_demo.json)</em>",
                     "info",
                 )
 
         if len(valid) > 0:
             c1, c2 = st.columns(2, gap="medium")
             with c1:
-                st.markdown('<div class="ds-card-title">Predicted Class Distribution</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ds-card-title">Phân bố nhãn dự đoán</div>', unsafe_allow_html=True)
                 dist = valid["predicted_label_name"].value_counts().reset_index()
                 dist.columns = ["Label", "Count"]
                 render_distribution_chart(dist, "Label", "Count")
             with c2:
-                st.markdown('<div class="ds-card-title">Quality Gate Breakdown</div>', unsafe_allow_html=True)
+                st.markdown('<div class="ds-card-title">Phân bố Quality Gate</div>', unsafe_allow_html=True)
                 q_dist = out_df["quality_status"].value_counts().reset_index()
                 q_dist.columns = ["Status", "Count"]
                 render_distribution_chart(q_dist, "Status", "Count")
 
-        st.markdown('<div class="ds-card-title">Batch Output Table (Exact 13-Column Contract)</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ds-card-title">Bảng kết quả Batch (Đúng hợp đồng 13 cột)</div>', unsafe_allow_html=True)
         filter_opt = st.segmented_control(
-            "Filter rows",
-            ["All", "PASS", "WARN", "BLOCK", "Flagged Actions"],
-            default="All",
+            "Lọc dòng kết quả",
+            ["Tất cả", "PASS", "WARN", "BLOCK", "Cần xử lý"],
+            default="Tất cả",
             label_visibility="collapsed",
         )
         view_df = out_df
         if filter_opt in ("PASS", "WARN", "BLOCK"):
             view_df = out_df[out_df["quality_status"] == filter_opt]
-        elif filter_opt == "Flagged Actions":
+        elif filter_opt == "Cần xử lý":
             view_df = out_df[out_df["business_action"].isin(["human_review", "fraud_review", "content_review", "reject_input_and_log"])]
 
         st.dataframe(view_df[OUTPUT_SCHEMA_COLUMNS], width="stretch", hide_index=True)
 
         csv_bytes = out_df[OUTPUT_SCHEMA_COLUMNS].to_csv(index=False, encoding="utf-8").encode("utf-8")
         st.download_button(
-            "Download Results CSV (13 Columns)",
+            "Tải xuống CSV kết quả (13 cột)",
             data=csv_bytes,
             file_name="demo_batch_results.csv",
             mime="text/csv",
         )
 
 
-# ─── Page 4: Explainability & Evidence ────────────────────────────────────────
+# ─── Màn hình 4: Explainability & Evidence ────────────────────────────────────
 elif page == "Explainability & Evidence":
     render_page_header(
-        "Signal Inspection",
-        "Explainability & Supporting Evidence",
-        "Powered by backend explainability.py — computes non-causal triage evidence (length, confidence margin, entropy, quality flags).",
+        "Kiểm tra tín hiệu",
+        "Explainability & Tín hiệu hỗ trợ (Evidence)",
+        "Gọi trực tiếp explainability.py từ backend — cung cấp tín hiệu heuristic (độ dài text, Confidence margin, entropy, Quality Gate flags).",
         right_badge_html=semantic_pill("Non-Causal Signals", "info", "info"),
     )
 
     render_callout(
-        "<strong>Evidence hỗ trợ, không phải causal explanation.</strong> Token-level highlighting (SHAP / Integrated Gradients) "
-        "is intentionally disabled until a verified attribution method is benchmarked.",
+        "<strong>Evidence hỗ trợ, không phải Causal Explanation.</strong> Tính năng tô sáng token (SHAP / Integrated Gradients) "
+        "được chủ động tắt cho tới khi có benchmark kiểm chứng.",
         "warn",
     )
 
@@ -643,12 +643,12 @@ elif page == "Explainability & Evidence":
         or next(iter(SAMPLE_SINGLE_PRESETS.values()))
     )
     text_input = st.text_area(
-        "Review Text for Signal Inspection",
+        "Nội dung Review cần phân tích tín hiệu",
         value=default_ev_txt,
         height=150,
-        placeholder="Enter review text to inspect confidence margin, length profile, and quality flags...",
+        placeholder="Nhập nội dung review để kiểm tra Confidence margin, thống kê độ dài và cờ Quality Gate...",
     )
-    if st.button("Inspect Signals", type="primary"):
+    if st.button("Phân tích tín hiệu", type="primary"):
         st.session_state.evidence_text_draft = text_input
         pred = run_single(text_input or "", predictor=predictor, write_audit=False)
         evidence = explain_prediction(text_input or "", pred)
@@ -665,21 +665,21 @@ elif page == "Explainability & Evidence":
 
         margin = pe.get("confidence_margin")
         render_kpi_row([
-            {"label": "Character / Word Count", "value": f"{ts['char_count']} / {ts['word_count']}", "sub": ts["length_bucket"], "tone": "info"},
+            {"label": "Số ký tự / Số từ", "value": f"{ts['char_count']} / {ts['word_count']}", "sub": ts["length_bucket"], "tone": "info"},
             {"label": "Top-1 vs Top-2 Margin", "value": f"{margin:.4f}" if margin is not None else "N/A", "sub": f"Entropy: {pe.get('predictive_entropy')}", "tone": "warn" if pe.get("high_ambiguity") else "pass"},
-            {"label": "Quality Flags", "value": str(qe["flag_count"]), "sub": qe["quality_status"], "tone": "warn" if qe["flag_count"] else "pass"},
-            {"label": "Risk Triage Source", "value": str(pred.get("risk_score", "N/A")), "sub": "base + label/warn heuristic", "tone": ""},
+            {"label": "Số cờ Quality", "value": str(qe["flag_count"]), "sub": qe["quality_status"], "tone": "warn" if qe["flag_count"] else "pass"},
+            {"label": "Risk Score Triage", "value": str(pred.get("risk_score", "N/A")), "sub": "base + heuristic label/warn", "tone": ""},
         ])
 
         render_spec_card(
-            "Structured Evidence Breakdown (explainability.py)",
+            "Chi tiết tín hiệu hỗ trợ (explainability.py)",
             [
                 ("Confidence Margin", f"{pe.get('top_label')} vs {pe.get('second_label')}: {margin}" if margin is not None else "N/A (BLOCK)"),
-                ("Uppercase / Digit Ratio", f"{ts['uppercase_ratio']:.2%} / {ts['digit_ratio']:.2%}"),
-                ("Punctuation (! / ?)", f"{ts['exclamation_count']} / {ts['question_count']}"),
-                ("Risk Base Uncertainty (1-conf)", str(re_ev.get("base_uncertainty"))),
-                ("Risk Label / Warn Bonus", f"+{re_ev.get('label_bonus')} / +{re_ev.get('quality_warn_bonus')}"),
-                ("Causal Attribution Claim", f"False — {evidence.get('disclaimer')}"),
+                ("Tỷ lệ chữ hoa / chữ số", f"{ts['uppercase_ratio']:.2%} / {ts['digit_ratio']:.2%}"),
+                ("Dấu câu (! / ?)", f"{ts['exclamation_count']} / {ts['question_count']}"),
+                ("Độ bất định cơ sở (1 - Confidence)", str(re_ev.get("base_uncertainty"))),
+                ("Điểm cộng Label / Warn", f"+{re_ev.get('label_bonus')} / +{re_ev.get('quality_warn_bonus')}"),
+                ("Khẳng định Causal Attribution", f"False — {evidence.get('disclaimer')}"),
             ],
             icon="activity",
         )
@@ -687,61 +687,61 @@ elif page == "Explainability & Evidence":
             render_callout(html.escape(note), "info")
 
 
-# ─── Page 5: Quality Gate ─────────────────────────────────────────────────────
+# ─── Màn hình 5: Quality Gate ─────────────────────────────────────────────────
 elif page == "Quality Gate":
     render_page_header(
-        "Pre-Inference Guardrails",
-        "Quality Gate Inspector",
-        "Test input sanitization rules interactively before model execution. Inputs marked BLOCK never reach the model.",
+        "Chốt chặn trước suy luận",
+        "Kiểm tra Quality Gate",
+        "Kiểm thử tương tác các quy tắc kiểm soát đầu vào. Mọi input bị gán nhãn BLOCK đều bị chặn trước khi vào model.",
         right_badge_html=semantic_pill("Pre-Inference Check", "pass", "shield"),
     )
 
-    st.markdown("**Test Edge-Case Presets**")
+    st.markdown("**Chọn nhanh các ca biên (Edge Cases)**")
     q_cols = st.columns(len(QUALITY_PRESETS))
     for idx, (lbl, txt) in enumerate(QUALITY_PRESETS.items()):
         if q_cols[idx].button(lbl, key=f"q_preset_{idx}", width="stretch"):
             st.session_state.quality_text_draft = txt
 
     text_input = st.text_area(
-        "Test Text Input",
-        value=st.session_state.quality_text_draft or QUALITY_PRESETS["Valid Review"],
+        "Nội dung kiểm thử",
+        value=st.session_state.quality_text_draft or QUALITY_PRESETS["Review hợp lệ"],
         height=140,
-        placeholder="Enter any text (or load a preset above) to inspect PASS / WARN / BLOCK behavior...",
+        placeholder="Nhập bất kỳ văn bản nào (hoặc chọn mẫu ở trên) để kiểm tra PASS / WARN / BLOCK...",
     )
 
-    if st.button("Run Quality Check", type="primary"):
+    if st.button("Chạy kiểm tra Quality Gate", type="primary"):
         st.session_state.quality_text_draft = text_input
         qr = check_single(text_input)
         q_var, _ = quality_variant(qr.status)
 
         render_kpi_row([
-            {"label": "Gate Verdict", "value": qr.status, "sub": "BLOCK stops inference", "tone": q_var},
-            {"label": "Input Length", "value": str(len(text_input.strip())) if text_input else "0", "sub": "Trimmed char count", "tone": "info"},
-            {"label": "Reasons Count", "value": str(len(qr.reasons)), "sub": "Triggered rules", "tone": q_var},
-            {"label": "SHA-256 Digest", "value": f"{qr.text_hash[:14]}..." if qr.text_hash else "N/A", "sub": "Audit identifier", "tone": ""},
+            {"label": "Kết luận Gate", "value": qr.status, "sub": "BLOCK dừng suy luận", "tone": q_var},
+            {"label": "Độ dài Input", "value": str(len(text_input.strip())) if text_input else "0", "sub": "Số ký tự sau trim", "tone": "info"},
+            {"label": "Số lý do (Reasons)", "value": str(len(qr.reasons)), "sub": "Quy tắc kích hoạt", "tone": q_var},
+            {"label": "SHA-256 Digest", "value": f"{qr.text_hash[:14]}..." if qr.text_hash else "N/A", "sub": "Mã định danh Audit", "tone": ""},
         ])
 
         if qr.status == "BLOCK":
-            render_callout(f"<strong>BLOCKED:</strong> Reasons: <code>{html.escape(str(qr.reasons))}</code>", "danger")
+            render_callout(f"<strong>BLOCKED:</strong> Lý do: <code>{html.escape(str(qr.reasons))}</code>", "danger")
         elif qr.status == "WARN":
-            render_callout(f"<strong>WARNING:</strong> Input proceeds with truncation/flag. Reasons: <code>{html.escape(str(qr.reasons))}</code>", "warn")
+            render_callout(f"<strong>WARNING:</strong> Input vẫn chạy kèm cảnh báo/cắt ngắn. Lý do: <code>{html.escape(str(qr.reasons))}</code>", "warn")
         else:
-            render_callout("<strong>PASS:</strong> Input satisfies all length, encoding, and schema constraints.", "pass")
+            render_callout("<strong>PASS:</strong> Input thỏa mãn đầy đủ ràng buộc độ dài, encoding và schema.", "pass")
 
-    st.markdown('<div class="ds-card-title" style="margin-top:8px;">Quality Gate Rule Matrix</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ds-card-title" style="margin-top:8px;">Ma trận quy tắc Quality Gate</div>', unsafe_allow_html=True)
     rules_df = pd.DataFrame([
-        {"Check Condition": "Null or non-string input", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "Empty or whitespace-only text", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "Length < 10 characters", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "UTF-8 encoding error", "Verdict": "BLOCK", "Action": "Reject before inference"},
-        {"Check Condition": "Length > 4,000 characters", "Verdict": "WARN", "Action": "Truncate to max_text_length and flag"},
-        {"Check Condition": "Duplicate text hash in batch", "Verdict": "WARN", "Action": "Flag duplicate row index"},
-        {"Check Condition": "Valid normalized UTF-8 text", "Verdict": "PASS", "Action": "Proceed to inference"},
+        {"Điều kiện kiểm tra": "Giá trị Null hoặc không phải chuỗi", "Kết luận": "BLOCK", "Hành động": "Từ chối trước suy luận"},
+        {"Điều kiện kiểm tra": "Text rỗng hoặc chỉ gồm khoảng trắng", "Kết luận": "BLOCK", "Hành động": "Từ chối trước suy luận"},
+        {"Điều kiện kiểm tra": "Độ dài < 10 ký tự", "Kết luận": "BLOCK", "Hành động": "Từ chối trước suy luận"},
+        {"Điều kiện kiểm tra": "Lỗi UTF-8 encoding", "Kết luận": "BLOCK", "Hành động": "Từ chối trước suy luận"},
+        {"Điều kiện kiểm tra": "Độ dài > 4.000 ký tự", "Kết luận": "WARN", "Hành động": "Cắt về max_text_length và gắn cờ"},
+        {"Điều kiện kiểm tra": "Trùng lặp text_hash trong batch", "Kết luận": "WARN", "Hành động": "Gắn cờ chỉ số dòng trùng lặp"},
+        {"Điều kiện kiểm tra": "UTF-8 chuẩn hóa hợp lệ", "Kết luận": "PASS", "Hành động": "Cho phép đi qua model"},
     ])
     st.dataframe(rules_df, width="stretch", hide_index=True)
 
 
-# ─── Page 6: Monitoring ───────────────────────────────────────────────────────
+# ─── Màn hình 6: Monitoring ───────────────────────────────────────────────────
 elif page == "Monitoring":
     batch_results = st.session_state.batch_results if st.session_state.batch_results else None
     snapshot = get_monitoring_snapshot(LOG_PATH, batch_results=batch_results)
@@ -750,9 +750,9 @@ elif page == "Monitoring":
     health_var = "pass" if health == "NORMAL" else ("warn" if health == "WARNING" else ("block" if health == "RETRAIN_REVIEW" else "muted"))
 
     render_page_header(
-        "Telemetry",
-        "Operational Monitoring & Drift (PSI)",
-        "Aggregated from sanitized audit logs (hash & char-length only — zero raw review text stored). Online Macro-F1 waits for delayed ground-truth labels.",
+        "Giám sát vận hành",
+        "Monitoring hệ thống & Phát hiện Drift (PSI)",
+        "Tổng hợp từ Audit Log đã khử dữ liệu nhạy cảm (chỉ dùng SHA-256 hash & độ dài ký tự — không lưu text gốc). Online Macro-F1 chờ delayed ground-truth labels.",
         right_badge_html=semantic_pill(f"Health: {health}", health_var, "activity"),
     )
 
@@ -760,48 +760,47 @@ elif page == "Monitoring":
     with col_warn:
         if snapshot.get("warnings"):
             for w in snapshot.get("warnings", []):
-                render_callout(f"Threshold alert triggered: <code>{html.escape(str(w))}</code>", "warn")
+                render_callout(f"Kích hoạt cảnh báo ngưỡng: <code>{html.escape(str(w))}</code>", "warn")
         else:
-            render_callout("All operational metrics within configured limits.", "pass")
+            render_callout("Các chỉ số vận hành đang trong ngưỡng ổn định.", "pass")
     with col_refresh:
-        if st.button("Refresh Snapshot", width="stretch"):
+        if st.button("Làm mới Snapshot", width="stretch"):
             st.rerun()
 
     total = snapshot.get("total_requests", 0)
-    conf_mean = snapshot.get("confidence_mean")
     lat_p50 = snapshot.get("latency_p50_ms")
     lat_p95 = snapshot.get("latency_p95_ms")
     psi_val = snapshot.get("psi_text_length")
 
     render_kpi_row([
-        {"label": "Total Requests", "value": str(total), "sub": f"Version: {snapshot.get('model_version', 'N/A')}", "tone": "info"},
-        {"label": "Block / Missing Rate", "value": f"{snapshot.get('block_rate', 0):.1%}" if total else "N/A", "sub": "Alert if > 5%", "tone": "warn" if snapshot.get("block_rate", 0) > 0.05 else "pass"},
-        {"label": "Human Review Rate", "value": f"{snapshot.get('human_review_rate', 0):.1%}" if total else "N/A", "sub": "Alert if > 30%", "tone": "warn" if snapshot.get("human_review_rate", 0) > 0.30 else "pass"},
-        {"label": "Length PSI (vs Train)", "value": f"{psi_val:.4f}" if psi_val is not None else "Pending", "sub": str(snapshot.get("psi_status", "N/A")), "tone": "warn" if (psi_val or 0) >= 0.10 else "pass"},
-        {"label": "Latency p50 / p95", "value": f"{lat_p50:.1f} ms" if lat_p50 is not None else "N/A", "sub": f"p95: {lat_p95} ms" if lat_p95 is not None else "p95 needs >= 20 reqs", "tone": "info"},
-        {"label": "Online Macro-F1", "value": "Pending Labels", "sub": str(snapshot.get("macro_f1_offline", "pending_delayed_labels")), "tone": "muted"},
+        {"label": "Tổng Request", "value": str(total), "sub": f"Version: {snapshot.get('model_version', 'N/A')}", "tone": "info"},
+        {"label": "Tỷ lệ Block / Missing", "value": f"{snapshot.get('block_rate', 0):.1%}" if total else "N/A", "sub": "Cảnh báo nếu > 5%", "tone": "warn" if snapshot.get("block_rate", 0) > 0.05 else "pass"},
+        {"label": "Tỷ lệ Human Review", "value": f"{snapshot.get('human_review_rate', 0):.1%}" if total else "N/A", "sub": "Cảnh báo nếu > 30%", "tone": "warn" if snapshot.get("human_review_rate", 0) > 0.30 else "pass"},
+        {"label": "Length PSI (so với Train)", "value": f"{psi_val:.4f}" if psi_val is not None else "Chờ đủ batch", "sub": str(snapshot.get("psi_status", "N/A")), "tone": "warn" if (psi_val or 0) >= 0.10 else "pass"},
+        {"label": "Latency p50 / p95", "value": f"{lat_p50:.1f} ms" if lat_p50 is not None else "N/A", "sub": f"p95: {lat_p95} ms" if lat_p95 is not None else "p95 cần >= 20 request", "tone": "info"},
+        {"label": "Online Macro-F1", "value": "Chờ nhãn thật", "sub": str(snapshot.get("macro_f1_offline", "pending_delayed_labels")), "tone": "muted"},
     ], columns=3)
 
     c1, c2 = st.columns(2, gap="medium")
     label_dist = snapshot.get("label_distribution", {})
     with c1:
-        st.markdown('<div class="ds-card-title">Prediction Label Distribution</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ds-card-title">Phân bố nhãn dự đoán</div>', unsafe_allow_html=True)
         if label_dist:
             dist_df = pd.DataFrame(list(label_dist.items()), columns=["Label", "Count"])
             render_distribution_chart(dist_df, "Label", "Count")
         else:
-            render_callout("No prediction distribution recorded yet.", "info")
+            render_callout("Chưa ghi nhận phân bố dự đoán nào.", "info")
 
     qual_dist = snapshot.get("quality_distribution", {})
     with c2:
-        st.markdown('<div class="ds-card-title">Quality Gate Distribution</div>', unsafe_allow_html=True)
+        st.markdown('<div class="ds-card-title">Phân bố Quality Gate</div>', unsafe_allow_html=True)
         if qual_dist:
             q_df = pd.DataFrame(list(qual_dist.items()), columns=["Status", "Count"])
             render_distribution_chart(q_df, "Status", "Count")
         else:
-            render_callout("No quality gate records yet.", "info")
+            render_callout("Chưa có dữ liệu Quality Gate.", "info")
 
-    with st.expander("Recent Audit Log (Last 20 Entries — SHA-256 Hash Only, Zero Raw Text)"):
+    with st.expander("Audit Log gần nhất (20 dòng cuối — Chỉ lưu SHA-256 Hash, không raw text)"):
         logs = read_recent_logs(LOG_PATH, n=20)
         if logs:
             log_df = pd.DataFrame(logs)
@@ -810,16 +809,16 @@ elif page == "Monitoring":
                     log_df = log_df.drop(columns=[col])
             st.dataframe(log_df, width="stretch", hide_index=True)
         else:
-            render_callout("No log entries yet. Run Single or Batch Prediction first.", "info")
+            render_callout("Chưa có dòng log nào. Hãy chạy Single hoặc Batch Prediction trước.", "info")
 
 
-# ─── Page 7: Human Review Queue ───────────────────────────────────────────────
+# ─── Màn hình 7: Human Review Queue ───────────────────────────────────────────
 elif page == "Human Review Queue":
     render_page_header(
-        "Moderation Queue",
+        "Hàng đợi kiểm duyệt",
         "Human Review Queue",
-        "Flags low-confidence predictions, Human_Fake, AI_Generated, WARN inputs, and high-risk items without altering predicted labels.",
-        right_badge_html=semantic_pill(f"{pending_review_count} Pending", "warn" if pending_review_count else "pass", "alert" if pending_review_count else "check"),
+        "Tự động đưa vào hàng đợi các ca có Confidence thấp, Human_Fake, AI_Generated, WARN hoặc Risk Score cao; không sửa nhãn dự đoán gốc.",
+        right_badge_html=semantic_pill(f"{pending_review_count} Đang chờ", "warn" if pending_review_count else "pass", "alert" if pending_review_count else "check"),
     )
 
     queue = st.session_state.review_queue
@@ -827,18 +826,18 @@ elif page == "Human Review Queue":
     resolved = [item for item in queue if item.get("resolved")]
 
     render_kpi_row([
-        {"label": "Total Flagged", "value": str(len(queue)), "sub": "Session review items", "tone": "info"},
-        {"label": "Pending Review", "value": str(len(unresolved)), "sub": "Awaiting moderator check", "tone": "warn" if unresolved else "pass"},
-        {"label": "Resolved", "value": str(len(resolved)), "sub": "Marked locally only", "tone": "pass"},
+        {"label": "Tổng ca gắn cờ", "value": str(len(queue)), "sub": "Trong phiên làm việc", "tone": "info"},
+        {"label": "Đang chờ duyệt", "value": str(len(unresolved)), "sub": "Chờ kiểm duyệt viên", "tone": "warn" if unresolved else "pass"},
+        {"label": "Đã xử lý (Resolved)", "value": str(len(resolved)), "sub": "Chỉ đánh dấu cục bộ", "tone": "pass"},
     ])
 
     render_callout(
-        "Resolving an item updates local session state only. Original <code>predicted_label</code> and probabilities are never altered.",
+        "Thao tác Resolve chỉ cập nhật trạng thái cục bộ của phiên. Giá trị <code>predicted_label</code> và Probability gốc không bao giờ bị sửa đổi.",
         "info",
     )
 
     if not unresolved:
-        render_callout("No pending items in the review queue. Score single or batch reviews to populate flagged cases.", "pass")
+        render_callout("Không còn mục nào chờ duyệt trong hàng đợi. Hãy chạy Single hoặc Batch Prediction để kiểm thử.", "pass")
     else:
         for i, item in enumerate(unresolved):
             lbl_name = item.get("predicted_label_name")
@@ -870,11 +869,11 @@ elif page == "Human Review Queue":
                 )
             with col_btn:
                 st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
-                if st.button("Mark Resolved", key=f"resolve_{i}", width="stretch"):
+                if st.button("Đánh dấu đã xem", key=f"resolve_{i}", width="stretch"):
                     idx = queue.index(item)
                     st.session_state.review_queue[idx]["resolved"] = True
                     st.rerun()
 
     if resolved:
-        with st.expander(f"Resolved Items ({len(resolved)})"):
+        with st.expander(f"Các mục đã xử lý ({len(resolved)})"):
             st.dataframe(pd.DataFrame(resolved), width="stretch", hide_index=True)
