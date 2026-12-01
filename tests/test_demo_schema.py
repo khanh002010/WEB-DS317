@@ -21,7 +21,7 @@ import pytest
 from audit_logger import build_log_entry
 from explainability import explain_prediction
 from model_loader import load_manifest, load_predictor, resolve_artifact_path
-from monitoring import compute_length_psi, get_monitoring_snapshot
+from monitoring import compute_length_psi, get_monitoring_snapshot, get_resource_usage
 from predictor import (
     MockPredictor,
     OUTPUT_SCHEMA_COLUMNS,
@@ -173,6 +173,18 @@ def test_psi_and_monitoring_pending_labels(tmp_path):
     assert snap["macro_f1_offline"] == "pending_delayed_labels"
     assert snap["psi_text_length"] is not None
     assert snap["health_status"] in ("NORMAL", "WARNING", "RETRAIN_REVIEW")
+    assert "vram_allocated_mb" in snap and "vram_peak_mb" in snap and "ram_rss_mb" in snap
+
+
+def test_resource_usage_vram_ram_fields():
+    ru = get_resource_usage()
+    for key in ("device", "vram_allocated_mb", "vram_peak_mb", "vram_status", "ram_rss_mb"):
+        assert key in ru
+    mock = MockPredictor()
+    res = run_single("Good quality review with clear helpful details.", predictor=mock, write_audit=False)
+    for key in ("device", "vram_allocated_mb", "vram_peak_mb", "vram_status", "ram_rss_mb"):
+        assert key in res
+    assert "vram_allocated_mb" in mock.get_model_info()
 
 
 def test_demo_input_05_json_exists_and_valid():

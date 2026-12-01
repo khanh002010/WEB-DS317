@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from audit_logger import read_recent_logs
 from explainability import explain_prediction
 from model_loader import get_model_manifest, load_predictor
-from monitoring import get_monitoring_snapshot
+from monitoring import get_monitoring_snapshot, get_resource_usage
 from predictor import OUTPUT_SCHEMA_COLUMNS, run_batch_with_summary, run_single
 from quality_gate import check_dataframe_schema, check_single
 from risk_policy import assign_business_action, load_thresholds, should_human_review
@@ -148,6 +148,26 @@ def _enqueue_if_needed(pred: dict, text_hash: str, source: str) -> bool:
     return True
 
 
+def _format_vram_value(info: dict) -> tuple[str, str]:
+    """Return (primary_vram_text, sub_ram_text) safely across CUDA, CPU, and WASM."""
+    dev = str(info.get("device", "cpu"))
+    v_alloc = info.get("vram_allocated_mb")
+    v_peak = info.get("vram_peak_mb")
+    v_tot = info.get("vram_total_mb")
+    ram = info.get("ram_rss_mb")
+
+    if "cuda" in dev.lower() and v_alloc is not None:
+        vram_str = f"{v_alloc:.1f} MB" + (f" / {v_tot:.0f} MB" if v_tot else "")
+        sub_parts = [f"Peak: {v_peak:.1f} MB" if v_peak is not None else "CUDA GPU"]
+    else:
+        vram_str = f"{v_alloc:.1f} MB (CPU)" if v_alloc is not None else "N/A (WASM)"
+        sub_parts = ["Không dùng GPU VRAM"]
+
+    if ram is not None:
+        sub_parts.append(f"RAM: {ram:.1f} MB")
+    return vram_str, " | ".join(sub_parts)
+
+
 def render_prediction_card(pred: dict) -> None:
     """Hiển thị thẻ kết quả dự đoán, KPI cards, biểu đồ probability và payload JSON."""
     if pred is None:
@@ -185,6 +205,7 @@ def render_prediction_card(pred: dict) -> None:
         unsafe_allow_html=True,
     )
 
+    vram_val, vram_sub = _format_vram_value(pred)
     render_kpi_row([
         {
             "label": "Confidence",
@@ -209,6 +230,12 @@ def render_prediction_card(pred: dict) -> None:
             "value": f"{latency:.2f} ms" if latency is not None else "N/A",
             "sub": f"hash: {str(pred.get('input_text_hash', ''))[:10]}...",
             "tone": "",
+        },
+        {
+            "label": "VRAM / RAM Usage",
+            "value": vram_val,
+            "sub": vram_sub,
+            "tone": "info",
         },
     ])
 
@@ -265,13 +292,18 @@ with st.sidebar:
     st.markdown("---")
     ckpt_hash = str(runtime_info.get("checkpoint_sha256", "N/A"))
     short_ckpt = f"{ckpt_hash[:12]}..." if len(ckpt_hash) > 16 else ckpt_hash
+    live_res = get_resource_usage(runtime_info.get("device"))
+    sb_vram, _ = _format_vram_value(live_res)
+    sb_ram = f"{live_res['ram_rss_mb']:.1f} MB" if live_res.get("ram_rss_mb") is not None else "N/A"
     render_spec_card(
         "Runtime Model đang chạy",
         [
             ("Model", str(runtime_info.get("model_name", "N/A"))),
             ("Version", str(runtime_info.get("version", runtime_info.get("model_version", "N/A")))),
             ("SHA-256", short_ckpt),
-            ("Device", str(runtime_info.get("device", "wasm/cpu"))),
+            ("Device", str(live_res.get("device", "wasm/cpu"))),
+            ("GPU VRAM", sb_vram),
+            ("Process RAM", sb_ram),
             ("Input Policy", "text-only"),
             ("Review Queue", f"{pending_review_count} chờ xử lý"),
         ],
@@ -371,6 +403,7 @@ if page == "Overview":
                 ("Selection Split / Metric", f"{model_info.get('selection_split')} / {model_info.get('selection_metric')}"),
                 ("5-Seed Stability (2026–2030)", f"{stab_str} (stability_report.json)"),
                 ("Nguồn Threshold", "config_demo.json (minh họa, chưa định lượng SLA; không chọn từ tập Test)"),
+                ("GPU VRAM / Process RAM", f"{sb_vram} | {sb_ram}"),
                 ("Trạng thái Verified (local TV2)", str(runtime_verified)),
             ],
             icon="shield",
@@ -771,6 +804,12 @@ elif page == "Monitoring":
     lat_p50 = snapshot.get("latency_p50_ms")
     lat_p95 = snapshot.get("latency_p95_ms")
     psi_val = snapshot.get("psi_text_length")
+    mon_res = snapshot.get("resource_usage") or get_resource_usage(runtime_info.get("device"))
+    mon_vram, _ = _format_vram_value({
+        **mon_res,
+        "vram_peak_mb": snapshot.get("vram_peak_mb", mon_res.get("vram_peak_mb")),
+    })
+    mon_ram = snapshot.get("ram_rss_mb") or mon_res.get("ram_rss_mb")
 
     render_kpi_row([
         {"label": "Tổng Request", "value": str(total), "sub": f"Version: {snapshot.get('model_version', 'N/A')}", "tone": "info"},
@@ -778,8 +817,10 @@ elif page == "Monitoring":
         {"label": "Tỷ lệ Human Review", "value": f"{snapshot.get('human_review_rate', 0):.1%}" if total else "N/A", "sub": "Cảnh báo nếu > 30%", "tone": "warn" if snapshot.get("human_review_rate", 0) > 0.30 else "pass"},
         {"label": "Length PSI (so với Train)", "value": f"{psi_val:.4f}" if psi_val is not None else "Chờ đủ batch", "sub": str(snapshot.get("psi_status", "N/A")), "tone": "warn" if (psi_val or 0) >= 0.10 else "pass"},
         {"label": "Latency p50 / p95", "value": f"{lat_p50:.1f} ms" if lat_p50 is not None else "N/A", "sub": f"p95: {lat_p95} ms" if lat_p95 is not None else "p95 cần >= 20 request", "tone": "info"},
+        {"label": "GPU VRAM Usage", "value": mon_vram, "sub": str(mon_res.get("vram_status", "N/A")), "tone": "info"},
+        {"label": "Process RAM Usage", "value": f"{mon_ram:.1f} MB" if mon_ram is not None else "N/A", "sub": f"Device: {mon_res.get('device', 'cpu')}", "tone": "info"},
         {"label": "Online Macro-F1", "value": "Chờ nhãn thật", "sub": str(snapshot.get("macro_f1_offline", "pending_delayed_labels")), "tone": "muted"},
-    ], columns=3)
+    ], columns=4)
 
     c1, c2 = st.columns(2, gap="medium")
     label_dist = snapshot.get("label_distribution", {})

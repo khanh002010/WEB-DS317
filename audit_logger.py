@@ -60,6 +60,10 @@ def build_log_entry(
         "risk_score": prediction.get("risk_score"),
         "business_action": prediction.get("business_action"),
         "latency_ms": prediction.get("latency_ms"),
+        "device": prediction.get("device"),
+        "vram_allocated_mb": prediction.get("vram_allocated_mb"),
+        "vram_peak_mb": prediction.get("vram_peak_mb"),
+        "ram_rss_mb": prediction.get("ram_rss_mb"),
         "error_code": error_code,
     }
 

@@ -16,6 +16,7 @@ import pandas as pd
 
 from audit_logger import log_prediction
 from model_loader import load_manifest, load_predictor
+from monitoring import get_resource_usage
 from preprocessing import extract_text_column, hash_text
 from quality_gate import QualityResult, check_batch, check_dataframe_schema, check_single, summarize_batch_quality
 from risk_policy import apply_policy, load_thresholds
@@ -84,6 +85,18 @@ def _validate_probabilities(probs) -> tuple[list[float], list[str]]:
     if abs(total - 1.0) > 1e-2:
         warnings.append(f"probability_sum_deviation ({total:.4f})")
     return vals, warnings
+
+
+def _attach_resource_metrics(result: dict, device_str: Optional[str] = None) -> dict:
+    """Attach live GPU VRAM & process RAM metrics to a prediction dict."""
+    res = get_resource_usage(device_str)
+    result["device"] = res["device"]
+    result["vram_allocated_mb"] = res["vram_allocated_mb"]
+    result["vram_peak_mb"] = res["vram_peak_mb"]
+    result["vram_total_mb"] = res["vram_total_mb"]
+    result["vram_status"] = res["vram_status"]
+    result["ram_rss_mb"] = res["ram_rss_mb"]
+    return result
 
 
 class Predictor:
@@ -168,7 +181,7 @@ class MockPredictor(Predictor):
                 "error_code": qr.reasons[0] if qr.reasons else "quality_gate_block",
                 "latency_ms": round(elapsed, 2),
             })
-            return base
+            return _attach_resource_metrics(base)
 
         truncated_text = raw_str[: self.max_text_length]
         p0, p1, p2 = self._mock_probabilities(truncated_text)
@@ -189,18 +202,20 @@ class MockPredictor(Predictor):
             "error_code": None,
             "latency_ms": round(elapsed, 2),
         }
-        return apply_policy(result, self.thresholds)
+        return _attach_resource_metrics(apply_policy(result, self.thresholds))
 
     def predict_batch(self, texts: list) -> list:
         return [self.predict_one(t) for t in texts]
 
     def get_model_info(self) -> dict:
+        res = get_resource_usage()
         return {
             "model_name": self.model_name,
             "model_version": self.model_version,
             "checkpoint_sha256": self.checkpoint_sha256,
             "demo_mode": True,
             "fallback_reason": self.fallback_reason,
+            **res,
         }
 
 
@@ -322,7 +337,7 @@ class CoCoDetCSMPredictor(Predictor):
                 "error_code": qr.reasons[0] if qr.reasons else "quality_gate_block",
                 "latency_ms": round(elapsed, 2),
             })
-            return base
+            return _attach_resource_metrics(base, str(self.device))
 
         # Truncate oversized char input per quality gate policy before tokenizing to max_token_length
         cleaned = raw_str[: self.max_text_length]
@@ -333,6 +348,9 @@ class CoCoDetCSMPredictor(Predictor):
             return_tensors="pt",
         )
         inputs = {k: v.to(self.device) for k, v in inputs.items() if k in ("input_ids", "attention_mask")}
+
+        if self.device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(self.device)
 
         with torch.no_grad():
             logits = self.model(**inputs)
@@ -358,20 +376,21 @@ class CoCoDetCSMPredictor(Predictor):
             "error_code": prob_warnings[0] if prob_warnings else None,
             "latency_ms": round(elapsed, 2),
         }
-        return apply_policy(result, self.thresholds)
+        return _attach_resource_metrics(apply_policy(result, self.thresholds), str(self.device))
 
     def predict_batch(self, texts: list) -> list:
         return [self.predict_one(t) for t in texts]
 
     def get_model_info(self) -> dict:
+        res = get_resource_usage(str(self.device))
         return {
             "model_name": self.model_name,
             "model_version": self.model_version,
             "checkpoint_sha256": self.checkpoint_sha256,
             "demo_mode": False,
-            "device": str(self.device),
             "max_token_length": self.max_token_length,
             "fallback_reason": None,
+            **res,
         }
 
 
@@ -438,7 +457,7 @@ class HuggingFacePredictor(Predictor):
                 "error_code": qr.reasons[0] if qr.reasons else "quality_gate_block",
                 "latency_ms": round(elapsed, 2),
             })
-            return base
+            return _attach_resource_metrics(base, str(self.device))
 
         cleaned = raw_str[: self.max_text_length]
         inputs = self.tokenizer(
@@ -448,6 +467,9 @@ class HuggingFacePredictor(Predictor):
             max_length=self.max_token_length,
             padding=True,
         ).to(self.device)
+
+        if self.device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(self.device)
 
         with torch.no_grad():
             logits = self.model(**inputs).logits
@@ -470,18 +492,20 @@ class HuggingFacePredictor(Predictor):
             "error_code": prob_warnings[0] if prob_warnings else None,
             "latency_ms": round(elapsed, 2),
         }
-        return apply_policy(result, self.thresholds)
+        return _attach_resource_metrics(apply_policy(result, self.thresholds), str(self.device))
 
     def predict_batch(self, texts: list) -> list:
         return [self.predict_one(t) for t in texts]
 
     def get_model_info(self) -> dict:
+        res = get_resource_usage(str(self.device))
         return {
             "model_name": self.model_name,
             "model_version": self.model_version,
             "checkpoint_sha256": self.checkpoint_sha256,
             "demo_mode": False,
             "fallback_reason": None,
+            **res,
         }
 
 

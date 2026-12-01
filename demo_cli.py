@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pandas as pd
 from model_loader import load_predictor
-from monitoring import get_monitoring_snapshot
+from monitoring import get_monitoring_snapshot, get_resource_usage
 from predictor import OUTPUT_SCHEMA_COLUMNS, run_batch_with_summary  # noqa: F401
 
 
@@ -53,6 +53,8 @@ def run_batch_cli(
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     out_df.to_csv(output_path, index=False, encoding="utf-8")
 
+    snap = get_monitoring_snapshot(batch_results=batch_log_entries)
+    res_usage = get_resource_usage(info.get("device"))
     return {
         "input_file": input_path,
         "output_file": output_path,
@@ -62,7 +64,8 @@ def run_batch_cli(
         "model_version": info.get("model_version", "unknown"),
         "checkpoint_sha256": info.get("checkpoint_sha256", "unknown"),
         "demo_mode": bool(info.get("demo_mode", True)),
-        "monitoring": get_monitoring_snapshot(batch_results=batch_log_entries),
+        "resource_usage": res_usage,
+        "monitoring": snap,
     }
 
 
@@ -100,6 +103,12 @@ def main():
         f"[CLI] Quality: PASS={summary['quality_summary']['pass_count']}, "
         f"WARN={summary['quality_summary']['warn_count']}, "
         f"BLOCK={summary['quality_summary']['block_count']}",
+        file=sys.stderr,
+    )
+    ru = summary.get("resource_usage", {})
+    print(
+        f"[CLI] Memory: device={ru.get('device')}, VRAM={ru.get('vram_allocated_mb')} MB "
+        f"(peak={ru.get('vram_peak_mb')} MB), RAM={ru.get('ram_rss_mb')} MB",
         file=sys.stderr,
     )
     print(f"[CLI] Output written to: {summary['output_file']}", file=sys.stderr)
